@@ -299,9 +299,9 @@ private fun OfflineEmergencyOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.ic_crisis_shield),
+                    painter = painterResource(id = R.drawable.logo_badge),
                     contentDescription = stringResource(id = R.string.cd_app_logo),
-                    modifier = Modifier.size(56.dp),
+                    modifier = Modifier.size(76.dp),
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Icon(
