@@ -137,6 +137,10 @@ export const notifications = {
     if (isDemo()) return { items: [], unread_count: 0 };
     return api<{ items: AppNotification[]; unread_count: number }>("/notifications");
   },
+  unreadCount: async (): Promise<{ unread_count: number }> => {
+    if (isDemo()) return { unread_count: 0 };
+    return api<{ unread_count: number }>("/notifications?summary=1");
+  },
   markRead: (id: number) => api<AppNotification>(`/notifications/${id}/read`, { method: "POST" }),
   markAllRead: () => api<{ ok: boolean }>("/notifications/read-all", { method: "POST" }),
 };
@@ -400,7 +404,16 @@ export const datasets = {
 };
 
 export const admin = {
-  users: () => api<User[]>("/admin/users"),
+  users: (p: { limit?: number; offset?: number; q?: string; role?: string; status?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (p.limit) qs.set("limit", String(p.limit));
+    if (p.offset) qs.set("offset", String(p.offset));
+    if (p.q) qs.set("q", p.q);
+    if (p.role) qs.set("role", p.role);
+    if (p.status) qs.set("status", p.status);
+    const q = qs.toString();
+    return api<User[]>(`/admin/users${q ? `?${q}` : ""}`);
+  },
   createUser: (b: { email: string; password: string; full_name?: string; role: Role; department_id?: number | null }) =>
     api<User>("/admin/users", { method: "POST", json: b }),
   updateUser: (id: number, b: { role?: Role; department_id?: number | null; is_active?: boolean }) =>
@@ -455,7 +468,15 @@ export const incidents = {
   public: async (): Promise<Incident[]> => api<Incident[]>("/incidents/public"),
   track: (b: { code: string; verification_code: string }) =>
     api<TrackedIncident>("/incidents/track", { method: "POST", json: b }),
-  list: (status?: IncidentStatus | "") => api<Incident[]>(`/incidents${status ? `?status=${status}` : ""}`),
+  list: (status?: IncidentStatus | "", limit = 150) => {
+    const qs = new URLSearchParams();
+    if (status) qs.set("status", status);
+    if (limit) qs.set("limit", String(limit));
+    const q = qs.toString();
+    return api<Incident[]>(`/incidents${q ? `?${q}` : ""}`);
+  },
+  minimal: () =>
+    api<{ id: number; code: string; type: IncidentType; district_name: string | null }[]>("/incidents?minimal=1&limit=300"),
   stats: () =>
     api<{ total: number; pending: number; under_review: number; verified: number; response_assigned: number; rejected: number; resolved: number }>(
       "/incidents/stats"

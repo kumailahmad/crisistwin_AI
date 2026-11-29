@@ -11,7 +11,7 @@ import { RISK_COLORS } from "@/lib/types";
 export default function AdminOverview() {
   const st = useAsync(() => admin.stats(), []);
   const logs = useAsync(() => admin.audit(8), []);
-  const usersQ = useAsync(() => admin.users().catch(() => []), []);
+  const usersQ = useAsync(() => admin.users({ limit: 6 }).catch(() => []), []);
   if (st.error) return <ErrorState message={st.error} onRetry={st.reload} />;
   const s = st.data;
   const cat = Object.entries(s?.assessments_by_category ?? {}).map(([name, value]) => ({ name, value }));

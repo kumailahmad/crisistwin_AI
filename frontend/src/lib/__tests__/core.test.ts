@@ -29,6 +29,12 @@ import { evaluateRoutingRules, findEscalationCandidates } from "../server/routin
 import { buildCsv, compareSimulations, computeAnalytics, csvCell } from "../utils/analytics";
 import { createOfflineDraft, parseDrafts } from "../utils/offlineDrafts";
 import {
+  activeAssignedIncidentIdSet,
+  buildDistrictNameMap,
+  encodeMediaBufferCached,
+  slicePage,
+} from "../utils/perf";
+import {
   INCIDENT_TYPES,
   type AlertItem,
   type Department,
@@ -541,5 +547,35 @@ test("recoverStalePendingIncidents exits immediately when agent disabled or no s
     store.agentConfig.enabled = prev;
   }
 });
+
+test("perf utilities cache Buffer base64 encoding, build O(1) lookups, and paginate deterministically", () => {
+  const buf = Buffer.from("balochistan-crisis-photo");
+  const b1 = encodeMediaBufferCached(buf);
+  const b2 = encodeMediaBufferCached(buf);
+  assert.equal(b1, buf.toString("base64"));
+  assert.equal(b1, b2);
+
+  const dMap = buildDistrictNameMap([
+    { id: 1, name: "Quetta" },
+    { id: 2, name: "Gwadar" },
+  ]);
+  assert.equal(dMap.get(1), "Quetta");
+  assert.equal(dMap.get(99), undefined);
+
+  const assigned = activeAssignedIncidentIdSet([
+    { incident_id: 10, status: "assigned" },
+    { incident_id: 11, status: "rejected" },
+    { incident_id: 12, status: "notified" },
+  ]);
+  assert.equal(assigned.has(10), true);
+  assert.equal(assigned.has(11), false);
+  assert.equal(assigned.has(12), true);
+
+  const page1 = slicePage([1, 2, 3, 4, 5], 2);
+  assert.deepEqual(page1, { visible: [1, 2], remaining: 3, hasMore: true });
+  const page2 = slicePage([1, 2, 3, 4, 5], 10);
+  assert.deepEqual(page2, { visible: [1, 2, 3, 4, 5], remaining: 0, hasMore: false });
+});
+
 
 

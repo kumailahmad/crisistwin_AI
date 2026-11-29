@@ -41,6 +41,7 @@ import { cn } from "@/lib/cn";
 import { findStaticDistrictCentroid, STATIC_DISTRICTS } from "@/lib/data/districtsStatic";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { incidents } from "@/lib/services";
+import { slicePage } from "@/lib/utils/perf";
 
 const LocationPicker = dynamic(
   () => import("@/components/incidents/LocationPicker").then((m) => m.LocationPicker),
@@ -126,9 +127,11 @@ export default function ReportEmergencyPage() {
     user ? `my-incidents-${user.id}` : undefined,
     { enabled: Boolean(user), ttlMs: 15_000 }
   );
+  const [pubVisibleCount, setPubVisibleCount] = useState(10);
   const pub = useAsync(() => incidents.public().catch(() => []), [], "public-incidents", {
     ttlMs: 30_000,
   });
+  const pagedPublic = slicePage(pub.data ?? [], pubVisibleCount);
 
   useEffect(() => {
     setDrafts(loadOfflineDrafts());
@@ -834,38 +837,47 @@ export default function ReportEmergencyPage() {
           {pub.loading ? (
             <Skeleton className="h-20 w-full" />
           ) : pub.data?.length ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {pub.data.map((inc) => (
-                <Card key={inc.id} className="p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-ct-text">
-                      {typeLabel(inc.type)?.label ?? inc.type.replace(/_/g, " ")}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <Badge tone={statusTone[inc.status]}>{STATUS_LABEL[inc.status]}</Badge>
-                      {inc.assigned_team && <Badge tone="cyan">{inc.assigned_team}</Badge>}
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                {pagedPublic.visible.map((inc) => (
+                  <Card key={inc.id} className="p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ct-text">
+                        {typeLabel(inc.type)?.label ?? inc.type.replace(/_/g, " ")}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Badge tone={statusTone[inc.status]}>{STATUS_LABEL[inc.status]}</Badge>
+                        {inc.assigned_team && <Badge tone="cyan">{inc.assigned_team}</Badge>}
+                      </div>
                     </div>
-                  </div>
-                  <p className="mt-1.5 text-sm text-ct-secondary">{inc.description}</p>
-                  <div className="mt-3 flex items-center justify-between text-xs text-ct-muted">
-                    <span className="tabular-nums">
-                      {inc.district_name ?? "Balochistan"} · {fmtDate(inc.created_at)}
-                    </span>
-                    {user && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFlagTarget(inc);
-                          setFlagReason("");
-                        }}
-                        className="inline-flex items-center gap-1 font-medium text-amber-700 hover:underline dark:text-amber-300"
-                      >
-                        <Flag className="h-3 w-3" /> Flag update
-                      </button>
-                    )}
-                  </div>
-                </Card>
-              ))}
+                    <p className="mt-1.5 text-sm text-ct-secondary">{inc.description}</p>
+                    <div className="mt-3 flex items-center justify-between text-xs text-ct-muted">
+                      <span className="tabular-nums">
+                        {inc.district_name ?? "Balochistan"} · {fmtDate(inc.created_at)}
+                      </span>
+                      {user && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFlagTarget(inc);
+                            setFlagReason("");
+                          }}
+                          className="inline-flex items-center gap-1 font-medium text-amber-700 hover:underline dark:text-amber-300"
+                        >
+                          <Flag className="h-3 w-3" /> Flag update
+                        </button>
+                      )}
+                    </div>
+                  </Card>
+                ))}
+              </div>
+              {pagedPublic.hasMore && (
+                <div className="flex justify-center">
+                  <Button variant="outline" size="sm" onClick={() => setPubVisibleCount((n) => n + 10)}>
+                    Show more reports ({pagedPublic.remaining} remaining)
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <Card>

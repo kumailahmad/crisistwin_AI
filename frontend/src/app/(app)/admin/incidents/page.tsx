@@ -6,6 +6,7 @@ import { EvidencePhoto } from "@/components/incidents/Photos";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { incidents } from "@/lib/services";
 import { INCIDENT_TYPES, SEVERITY, STATUS_LABEL, type Incident, type IncidentStatus } from "@/lib/types";
+import { slicePage } from "@/lib/utils/perf";
 
 const tone: Record<IncidentStatus, "amber" | "green" | "red" | "cyan"> = {
   pending: "amber",
@@ -29,10 +30,12 @@ const FILTERS: { v: IncidentStatus | ""; l: string }[] = [
 export default function AdminIncidents() {
   const toast = useToast();
   const [status, setStatus] = useState<IncidentStatus | "">("pending");
+  const [visibleCount, setVisibleCount] = useState(20);
   const [sel, setSel] = useState<Incident | null>(null);
   const list = useAsync(() => incidents.list(status), [status]);
-  const allInc = useAsync(() => incidents.list(""), [], undefined, { enabled: Boolean(sel) });
+  const allInc = useAsync(() => incidents.minimal(), [], "incidents-minimal", { enabled: Boolean(sel), ttlMs: 30_000 });
   const stats = useAsync(() => incidents.stats(), []);
+  const pagedList = slicePage(list.data ?? [], visibleCount);
   const [note, setNote] = useState("");
   const [team, setTeam] = useState("");
   const [dupOf, setDupOf] = useState("");
@@ -83,7 +86,10 @@ export default function AdminIncidents() {
             key={f.l}
             role="tab"
             aria-selected={status === f.v}
-            onClick={() => setStatus(f.v)}
+            onClick={() => {
+              setStatus(f.v);
+              setVisibleCount(20);
+            }}
             className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
               status === f.v ? "border-cyan-400 bg-cyan-400/15 text-cyan-200" : "border-line text-slate-400 hover:text-white"
             }`}
@@ -100,48 +106,57 @@ export default function AdminIncidents() {
       ) : !list.data?.length ? (
         <EmptyState title="Nothing here" text="No reports match this filter." />
       ) : (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {list.data.map((i) => (
-            <Card
-              key={i.id}
-              className="cursor-pointer p-4 transition hover:border-cyan-400/50"
-              onClick={() => {
-                setSel(i);
-                setNote(i.admin_note ?? "");
-                setTeam(i.assigned_team ?? "");
-                setDupOf(i.duplicate_of_id ? String(i.duplicate_of_id) : "");
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs text-cyan-300">{i.code}</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {i.reporter_type === "guest" && <Badge tone="neutral">Guest</Badge>}
-                  {!!i.flag_count && (
-                    <Badge tone="amber">
-                      <Flag className="h-3 w-3" /> {i.flag_count} flag(s)
-                    </Badge>
-                  )}
-                  {i.assigned_team && <Badge tone="cyan">{i.assigned_team}</Badge>}
-                  <span
-                    className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
-                    style={{ color: SEVERITY[i.severity].color, borderColor: SEVERITY[i.severity].color + "66" }}
-                  >
-                    {SEVERITY[i.severity].label}
-                  </span>
-                  <Badge tone={tone[i.status]}>{STATUS_LABEL[i.status]}</Badge>
+        <div className="space-y-4">
+          <div className="grid gap-3 lg:grid-cols-2">
+            {pagedList.visible.map((i) => (
+              <Card
+                key={i.id}
+                className="cursor-pointer p-4 transition hover:border-cyan-400/50"
+                onClick={() => {
+                  setSel(i);
+                  setNote(i.admin_note ?? "");
+                  setTeam(i.assigned_team ?? "");
+                  setDupOf(i.duplicate_of_id ? String(i.duplicate_of_id) : "");
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs text-cyan-300">{i.code}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {i.reporter_type === "guest" && <Badge tone="neutral">Guest</Badge>}
+                    {!!i.flag_count && (
+                      <Badge tone="amber">
+                        <Flag className="h-3 w-3" /> {i.flag_count} flag(s)
+                      </Badge>
+                    )}
+                    {i.assigned_team && <Badge tone="cyan">{i.assigned_team}</Badge>}
+                    <span
+                      className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                      style={{ color: SEVERITY[i.severity].color, borderColor: SEVERITY[i.severity].color + "66" }}
+                    >
+                      {SEVERITY[i.severity].label}
+                    </span>
+                    <Badge tone={tone[i.status]}>{STATUS_LABEL[i.status]}</Badge>
+                  </div>
                 </div>
-              </div>
-              <p className="mt-2 font-medium text-white">
-                {t(i.type)?.emoji} {t(i.type)?.label}
-              </p>
-              <p className="mt-1 line-clamp-2 text-sm text-slate-400">{i.description}</p>
-              <p className="mt-2 flex items-center gap-1 text-[11px] text-slate-500">
-                <MapPin className="h-3 w-3" />
-                {i.district_name ?? "Unknown district"} · {fmtDate(i.created_at)} · {i.photo_count} photo(s)
-                {i.duplicate_of_id ? ` · Duplicate of #${i.duplicate_of_id}` : ""}
-              </p>
-            </Card>
-          ))}
+                <p className="mt-2 font-medium text-white">
+                  {t(i.type)?.emoji} {t(i.type)?.label}
+                </p>
+                <p className="mt-1 line-clamp-2 text-sm text-slate-400">{i.description}</p>
+                <p className="mt-2 flex items-center gap-1 text-[11px] text-slate-500">
+                  <MapPin className="h-3 w-3" />
+                  {i.district_name ?? "Unknown district"} · {fmtDate(i.created_at)} · {i.photo_count} photo(s)
+                  {i.duplicate_of_id ? ` · Duplicate of #${i.duplicate_of_id}` : ""}
+                </p>
+              </Card>
+            ))}
+          </div>
+          {pagedList.hasMore && (
+            <div className="flex justify-center">
+              <Button variant="outline" size="sm" onClick={() => setVisibleCount((n) => n + 20)}>
+                Show more reports ({pagedList.remaining} remaining)
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

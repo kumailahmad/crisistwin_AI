@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { encodeMediaBufferCached } from "../utils/perf";
 import type { Store, StoredIncident, StoredUser } from "./store";
 
 export type PersistenceMode = "supabase-postgres" | "postgres" | "supabase-rest" | "file-backed-tmp";
@@ -503,12 +504,18 @@ async function ensureSchema(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_agent_exec_idem ON agent_execution_logs(idempotency_key);
 
     CREATE INDEX IF NOT EXISTS idx_ct_users_role_active ON ct_users(role, is_active);
+    CREATE INDEX IF NOT EXISTS idx_ct_users_dept ON ct_users(department_id);
     CREATE INDEX IF NOT EXISTS idx_ct_incidents_status_dist_created ON ct_incidents(status, district_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ct_incidents_created_at ON ct_incidents(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ct_incidents_user ON ct_incidents(user_id);
     CREATE INDEX IF NOT EXISTS idx_ct_incidents_workflow ON ct_incidents(workflow_status, assigned_department_id);
     CREATE INDEX IF NOT EXISTS idx_ct_alerts_status_pub ON ct_alerts(status, published_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ct_alerts_created_at ON ct_alerts(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ct_notifications_user_read ON ct_notifications(user_id, read, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ct_audit_logs_created ON ct_audit_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_escalation_logs_assign_created ON escalation_logs(assignment_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_agent_exec_inc_created ON agent_execution_logs(incident_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_dept_responses_inc_created ON department_responses(incident_id, created_at DESC);
 
     ALTER TABLE ct_app_state ENABLE ROW LEVEL SECURITY;
     ALTER TABLE ct_users ENABLE ROW LEVEL SECURITY;
@@ -552,7 +559,7 @@ export function serializeStoreForDb(store: Store): SerializedStorePayload {
       ...inc,
       media_blobs: inc.media_blobs.map(({ data, ...rest }) => ({
         ...rest,
-        data_b64: data.toString("base64"),
+        data_b64: encodeMediaBufferCached(data),
       })),
     })),
   };

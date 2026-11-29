@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { encodeMediaBufferCached } from "../utils/perf";
 import { hashPassword } from "./auth";
 import { getDbStatus, initAndLoadPostgresStore, saveStoreToDatabase, type SyncScope } from "./supabaseDb";
 import type {
@@ -241,26 +242,45 @@ type PersistedStore = Omit<Store, "boundaries" | "incidents"> & {
   incidents: PersistedIncident[];
 };
 
+function buildPersistedStore(store: Store): PersistedStore {
+  return {
+    ...store,
+    boundaries: Array.from(store.boundaries.entries()),
+    incidents: store.incidents.map((inc) => ({
+      ...inc,
+      media_blobs: inc.media_blobs.map(({ data, ...rest }) => ({
+        ...rest,
+        data_b64: encodeMediaBufferCached(data),
+      })),
+    })),
+  };
+}
+
 export function saveStore(store: Store): void {
   try {
-    const payload: PersistedStore = {
-      ...store,
-      boundaries: Array.from(store.boundaries.entries()),
-      incidents: store.incidents.map((inc) => ({
-        ...inc,
-        media_blobs: inc.media_blobs.map(({ data, ...rest }) => ({
-          ...rest,
-          data_b64: data.toString("base64"),
-        })),
-      })),
-    };
     const file = storeFilePath();
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(payload), "utf8");
+    fs.writeFileSync(tmp, JSON.stringify(buildPersistedStore(store)), "utf8");
     fs.renameSync(tmp, file);
   } catch {
     /* keep in-memory store functional if filesystem is read-only */
   }
+}
+
+let fileWriteQueue: Promise<void> = Promise.resolve();
+async function saveStoreFileAsync(store: Store): Promise<void> {
+  const payloadStr = JSON.stringify(buildPersistedStore(store));
+  const file = storeFilePath();
+  const tmp = `${file}.tmp`;
+  fileWriteQueue = fileWriteQueue
+    .then(async () => {
+      await fs.promises.writeFile(tmp, payloadStr, "utf8");
+      await fs.promises.rename(tmp, file);
+    })
+    .catch(() => {
+      /* keep in-memory store functional if filesystem is read-only */
+    });
+  return fileWriteQueue;
 }
 
 function loadPersistedStore(): Store | null {
@@ -507,8 +527,7 @@ export async function getStoreAsync(): Promise<Store> {
 }
 
 export async function saveStoreAsync(store: Store, opts: { scopes?: SyncScope[] } = {}): Promise<void> {
-  saveStore(store);
-  const status = await saveStoreToDatabase(store, opts);
+  const [, status] = await Promise.all([saveStoreFileAsync(store), saveStoreToDatabase(store, opts)]);
   store.settings.persistence_mode = status.connected ? status.mode : "file-backed-tmp";
 }
 

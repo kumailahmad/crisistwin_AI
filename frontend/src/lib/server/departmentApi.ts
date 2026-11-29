@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import { activeAssignedIncidentIdSet } from "../utils/perf";
 import { encryptSecret } from "./cryptoSecrets";
 import { evaluateRoutingRules } from "./routingEngine";
 import {
@@ -705,8 +706,24 @@ export async function handleDepartmentRoutes(params: {
 
     // ---- E. ASSIGNMENT MONITORING & MANUAL / RE-RUN ACTIONS ----
     if (route === "department-manager/assignments" && method === "GET") {
-      await recoverStalePendingIncidents(store, 3);
-      await runEscalationCheck(store);
+      const gMaint = globalThis as unknown as { __ctLastDeptMaintAt?: number };
+      const nowMs = Date.now();
+      if (!gMaint.__ctLastDeptMaintAt || nowMs - gMaint.__ctLastDeptMaintAt > 60_000) {
+        gMaint.__ctLastDeptMaintAt = nowMs;
+        const runMaint = async () => {
+          try {
+            await recoverStalePendingIncidents(store, 3);
+            await runEscalationCheck(store);
+          } catch (e) {
+            console.error("[dept-maintenance]", e);
+          }
+        };
+        try {
+          after(runMaint);
+        } catch {
+          void runMaint();
+        }
+      }
       const sp = req.nextUrl.searchParams;
       const did = sp.get("district_id") ? Number(sp.get("district_id")) : null;
       const deptId = sp.get("department_id") ? Number(sp.get("department_id")) : null;
@@ -728,12 +745,13 @@ export async function handleDepartmentRoutes(params: {
         return true;
       });
 
+      const assignedIds = activeAssignedIncidentIdSet(store.incidentAssignments);
       const unassignedIncidents = store.incidents
         .filter((i) => {
           if (did && i.district_id !== did) return false;
           if (type && i.type !== type) return false;
           if (severity && i.severity !== severity) return false;
-          return !store.incidentAssignments.some((a) => a.incident_id === i.id && a.status !== "rejected");
+          return !assignedIds.has(i.id);
         })
         .slice(0, 100)
         .map((i) => ({

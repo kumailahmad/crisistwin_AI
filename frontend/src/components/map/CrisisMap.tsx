@@ -1,7 +1,7 @@
 "use client";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, GeoJSON, LayerGroup, LayersControl, MapContainer, Marker, Popup, ScaleControl, TileLayer, useMap, useMapEvents } from "react-leaflet";
 import { Crosshair, Maximize2, Minimize2 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -313,15 +313,29 @@ function Resize({ dep }: { dep: unknown }) {
   return null;
 }
 
-function Coords() {
-  const [p, setP] = useState<L.LatLng | null>(null);
-  useMapEvents({ mousemove: (e) => setP(e.latlng), mouseout: () => setP(null) });
+const Coords = memo(function Coords() {
+  const elRef = useRef<HTMLDivElement | null>(null);
+  useMapEvents({
+    mousemove: (e) => {
+      if (elRef.current) {
+        elRef.current.textContent = `${e.latlng.lat.toFixed(4)}°N  ${e.latlng.lng.toFixed(4)}°E`;
+      }
+    },
+    mouseout: () => {
+      if (elRef.current) {
+        elRef.current.textContent = "Move cursor over map";
+      }
+    },
+  });
   return (
-    <div className="pointer-events-none absolute bottom-[52px] left-3 z-[1000] hidden rounded-md border border-line bg-ink-900/90 px-2 py-1 font-mono text-[11px] text-slate-300 tabular-nums sm:block">
-      {p ? `${p.lat.toFixed(4)}°N  ${p.lng.toFixed(4)}°E` : "Move cursor over map"}
+    <div
+      ref={elRef}
+      className="pointer-events-none absolute bottom-[52px] left-3 z-[1000] hidden rounded-md border border-line bg-ink-900/90 px-2 py-1 font-mono text-[11px] text-slate-300 tabular-nums sm:block"
+    >
+      Move cursor over map
     </div>
   );
-}
+});
 
 function ResetView({ data }: { data: BoundaryCollection | null }) {
   const map = useMap();
@@ -389,13 +403,33 @@ export default function CrisisMap({
   const [radarRequested, setRadarRequested] = useState(false);
   const [drainage, setDrainage] = useState<GeoJSON.FeatureCollection | null>(null);
 
+  const geoRef = useRef<L.GeoJSON | null>(null);
+  const selectedRef = useRef(selectedName);
+  selectedRef.current = selectedName;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const riskRef = useRef(riskByName);
+  riskRef.current = riskByName;
+
   useEffect(() => {
     let alive = true;
-    loadDrainage().then((j) => {
-      if (alive) setDrainage(j);
-    });
+    const run = () => {
+      loadDrainage().then((j) => {
+        if (alive) setDrainage(j);
+      });
+    };
+    const win = typeof window !== "undefined" ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void }) : null;
+    if (win?.requestIdleCallback) {
+      const id = win.requestIdleCallback(run, { timeout: 350 });
+      return () => {
+        alive = false;
+        win.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = setTimeout(run, 180);
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, []);
 
@@ -421,10 +455,33 @@ export default function CrisisMap({
     };
   }, [radarRequested, radar]);
 
+  const styleFeature = useCallback(
+    (f?: GeoJSON.Feature) => {
+      const name = (f?.properties as { name?: string } | undefined)?.name ?? "";
+      const cat = riskByName[name];
+      const sel = name === selectedName;
+      const color = cat ? RISK_COLORS[cat] : RISK_COLORS.None;
+      return {
+        color: sel ? "#ffffff" : "#e2e8f0",
+        weight: sel ? 3 : 1.2,
+        fillColor: color,
+        fillOpacity: sel ? 0.62 : cat ? 0.45 : 0.18,
+        opacity: sel ? 1 : 0.75,
+      };
+    },
+    [riskByName, selectedName]
+  );
+
+  useEffect(() => {
+    if (geoRef.current) {
+      geoRef.current.setStyle(styleFeature as L.StyleFunction);
+    }
+  }, [styleFeature]);
+
   const hasRisk = Object.keys(riskByName).length > 0;
   const geoKey = useMemo(
-    () => `${boundaries?.features.length ?? 0}|${selectedName}|${JSON.stringify(riskByName)}`,
-    [boundaries, selectedName, riskByName]
+    () => `${boundaries?.features.length ?? 0}|${JSON.stringify(riskByName)}`,
+    [boundaries, riskByName]
   );
   const markers = useMemo(() => Object.fromEntries(Object.keys(TYPE_META).map((k) => [k, icon(k)])), []);
 
@@ -434,45 +491,40 @@ export default function CrisisMap({
         <LayersControl position="topright">
           <LayersControl.BaseLayer checked name="Satellite + labels (Hybrid)">
             <LayerGroup>
-              <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" attribution={ESRI} maxZoom={18} />
-              <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}" maxZoom={18} />
+              <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" attribution={ESRI} maxZoom={18} updateWhenIdle keepBuffer={2} />
+              <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}" maxZoom={18} updateWhenIdle keepBuffer={2} />
             </LayerGroup>
           </LayersControl.BaseLayer>
           <LayersControl.BaseLayer name="Satellite (imagery only)">
-            <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" attribution={ESRI} maxZoom={18} />
+            <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" attribution={ESRI} maxZoom={18} updateWhenIdle keepBuffer={2} />
           </LayersControl.BaseLayer>
           <LayersControl.BaseLayer name="Streets (OpenStreetMap)">
-            <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution={OSM} maxZoom={19} />
+            <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution={OSM} maxZoom={19} updateWhenIdle keepBuffer={2} />
           </LayersControl.BaseLayer>
           <LayersControl.BaseLayer name="Terrain (OpenTopoMap)">
-            <TileLayer url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png" attribution={`${OSM}, SRTM | &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)`} maxZoom={17} />
+            <TileLayer url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png" attribution={`${OSM}, SRTM | &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)`} maxZoom={17} updateWhenIdle keepBuffer={2} />
           </LayersControl.BaseLayer>
           <LayersControl.BaseLayer name="Dark (CARTO)">
-            <TileLayer url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" attribution={`${OSM} &copy; <a href="https://carto.com/attributions">CARTO</a>`} maxZoom={19} />
+            <TileLayer url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" attribution={`${OSM} &copy; <a href="https://carto.com/attributions">CARTO</a>`} maxZoom={19} updateWhenIdle keepBuffer={2} />
           </LayersControl.BaseLayer>
 
           {boundaries && (
             <LayersControl.Overlay checked name="District boundaries & risk">
               <GeoJSON
+                ref={geoRef}
                 key={geoKey}
                 data={boundaries}
-                style={(f) => {
-                  const name = f?.properties?.name as string;
-                  const cat = riskByName[name];
-                  const sel = name === selectedName;
-                  const color = cat ? RISK_COLORS[cat] : RISK_COLORS.None;
-                  return { color: sel ? "#ffffff" : "#e2e8f0", weight: sel ? 3 : 1.2, fillColor: color, fillOpacity: sel ? 0.62 : cat ? 0.45 : 0.18, opacity: sel ? 1 : 0.75 };
-                }}
+                style={styleFeature as L.StyleFunction}
                 onEachFeature={(f, layer) => {
                   const name = f.properties.name as string;
-                  layer.bindTooltip(`${name}${riskByName[name] ? ` · ${riskByName[name]}` : ""}`, { sticky: true });
+                  layer.bindTooltip(`${name}${riskRef.current[name] ? ` · ${riskRef.current[name]}` : ""}`, { sticky: true });
                   layer.on({
-                    click: () => onSelect?.(name === selectedName ? null : name),
+                    click: () => onSelectRef.current?.(name === selectedRef.current ? null : name),
                     mouseover: (e) => {
-                      if (name !== selectedName) (e.target as L.Path).setStyle({ weight: 2.5, fillOpacity: 0.5 });
+                      if (name !== selectedRef.current) (e.target as L.Path).setStyle({ weight: 2.5, fillOpacity: 0.5 });
                     },
                     mouseout: (e) => {
-                      if (name !== selectedName) (e.target as L.Path).setStyle({ weight: 1.2, fillOpacity: riskByName[name] ? 0.45 : 0.18 });
+                      if (name !== selectedRef.current) (e.target as L.Path).setStyle({ weight: 1.2, fillOpacity: riskRef.current[name] ? 0.45 : 0.18 });
                     },
                   });
                 }}

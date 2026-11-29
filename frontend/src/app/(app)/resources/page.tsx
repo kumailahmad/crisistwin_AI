@@ -43,6 +43,7 @@ import { STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
 import { useAsync } from "@/lib/hooks";
 import { districts as districtsApi, resources } from "@/lib/services";
 import type { AvailabilityStatus, Resource } from "@/lib/types";
+import { slicePage } from "@/lib/utils/perf";
 
 type Helpline = {
   id: string;
@@ -95,6 +96,8 @@ function GetHelpContent() {
   const [showMap, setShowMap] = useState(false);
   const [myPos, setMyPos] = useState<{ lat: number; lon: number } | null>(null);
   const [locating, setLocating] = useState(false);
+  const [facLimit, setFacLimit] = useState(20);
+  const [hospLimit, setHospLimit] = useState(25);
 
   useEffect(() => {
     const t = sp.get("tab");
@@ -179,6 +182,14 @@ function GetHelpContent() {
       ),
     [contactsQuery.data, district, q]
   );
+
+  useEffect(() => {
+    setFacLimit(20);
+    setHospLimit(25);
+  }, [tab, type, q, district, onlyVerified]);
+
+  const pagedFacilities = useMemo(() => slicePage(filteredFacilities, facLimit), [filteredFacilities, facLimit]);
+  const pagedHospitals = useMemo(() => slicePage(filteredHospitals, hospLimit), [filteredHospitals, hospLimit]);
 
   function locateMe() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -370,77 +381,86 @@ function GetHelpContent() {
                   }
                 />
               ) : (
-                <ul className="divide-y divide-ct-border">
-                  {filteredFacilities.map((r) => (
-                    <li key={r.id} className="space-y-2 p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-ct-text">{r.name}</p>
-                          <p className="mt-0.5 text-xs text-ct-muted">
-                            {TYPE_META[r.type]?.label ?? r.type}
-                            {r.district_id ? ` · ${dn.get(r.district_id)}` : ""}
-                            {r.capacity !== undefined && r.capacity !== null
-                              ? ` · Capacity: ${r.capacity}`
-                              : ""}
-                          </p>
+                <>
+                  <ul className="divide-y divide-ct-border">
+                    {pagedFacilities.visible.map((r) => (
+                      <li key={r.id} className="space-y-2 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-ct-text">{r.name}</p>
+                            <p className="mt-0.5 text-xs text-ct-muted">
+                              {TYPE_META[r.type]?.label ?? r.type}
+                              {r.district_id ? ` · ${dn.get(r.district_id)}` : ""}
+                              {r.capacity !== undefined && r.capacity !== null
+                                ? ` · Capacity: ${r.capacity}`
+                                : ""}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {r.distance_km !== undefined && (
+                              <Badge tone="cyan" className="tabular-nums">
+                                {r.distance_km.toFixed(1)} km
+                              </Badge>
+                            )}
+                            <VerifiedBadge ok={r.verified} />
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {r.distance_km !== undefined && (
-                            <Badge tone="cyan" className="tabular-nums">
-                              {r.distance_km.toFixed(1)} km
+
+                        {r.availability_status && (
+                          <div className="flex items-center gap-2 text-xs">
+                            <Badge tone={AVAIL_TONE[r.availability_status] ?? "neutral"} className="capitalize">
+                              Status: {r.availability_status}
                             </Badge>
-                          )}
-                          <VerifiedBadge ok={r.verified} />
-                        </div>
-                      </div>
-
-                      {r.availability_status && (
-                        <div className="flex items-center gap-2 text-xs">
-                          <Badge tone={AVAIL_TONE[r.availability_status] ?? "neutral"} className="capitalize">
-                            Status: {r.availability_status}
-                          </Badge>
-                        </div>
-                      )}
-
-                      {r.address && (
-                        <p className="flex items-start gap-2 text-xs text-ct-secondary">
-                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ct-muted" />
-                          {r.address}
-                        </p>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {r.phone && (
-                          <a
-                            href={telHref(r.phone)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                          >
-                            <Phone className="h-3.5 w-3.5" />
-                            Call {r.phone}
-                          </a>
+                          </div>
                         )}
-                        <a
-                          target="_blank"
-                          rel="noreferrer"
-                          href={`https://www.openstreetmap.org/directions?to=${r.latitude}%2C${r.longitude}`}
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-ct-border px-3 py-1.5 text-xs font-semibold text-ct-text hover:border-[#21C7D9]"
-                        >
-                          <Navigation className="h-3.5 w-3.5 text-[#0b8a99] dark:text-[#21C7D9]" />
-                          Get Directions
-                        </a>
-                        <a
-                          target="_blank"
-                          rel="noreferrer"
-                          href={`https://www.openstreetmap.org/?mlat=${r.latitude}&mlon=${r.longitude}#map=15/${r.latitude}/${r.longitude}`}
-                          className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-ct-border px-3 py-1.5 text-xs font-semibold text-ct-secondary hover:border-[#21C7D9] hover:text-ct-text"
-                        >
-                          View on Map <ExternalLink className="h-3 w-3" />
-                        </a>
-                      </div>
-                      <p className="text-[11px] text-ct-muted">Source: {r.source}</p>
-                    </li>
-                  ))}
-                </ul>
+
+                        {r.address && (
+                          <p className="flex items-start gap-2 text-xs text-ct-secondary">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ct-muted" />
+                            {r.address}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {r.phone && (
+                            <a
+                              href={telHref(r.phone)}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              Call {r.phone}
+                            </a>
+                          )}
+                          <a
+                            target="_blank"
+                            rel="noreferrer"
+                            href={`https://www.openstreetmap.org/directions?to=${r.latitude}%2C${r.longitude}`}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-ct-border px-3 py-1.5 text-xs font-semibold text-ct-text hover:border-[#21C7D9]"
+                          >
+                            <Navigation className="h-3.5 w-3.5 text-[#0b8a99] dark:text-[#21C7D9]" />
+                            Get Directions
+                          </a>
+                          <a
+                            target="_blank"
+                            rel="noreferrer"
+                            href={`https://www.openstreetmap.org/?mlat=${r.latitude}&mlon=${r.longitude}#map=15/${r.latitude}/${r.longitude}`}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-ct-border px-3 py-1.5 text-xs font-semibold text-ct-secondary hover:border-[#21C7D9] hover:text-ct-text"
+                          >
+                            View on Map <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                        <p className="text-[11px] text-ct-muted">Source: {r.source}</p>
+                      </li>
+                    ))}
+                  </ul>
+                  {pagedFacilities.hasMore && (
+                    <div className="border-t border-ct-border p-3 text-center">
+                      <Button variant="outline" size="sm" onClick={() => setFacLimit((n) => n + 20)}>
+                        Show more facilities ({pagedFacilities.remaining} remaining)
+                      </Button>
+                    </div>
+                  )}
+                </>
               )}
             </Card>
 
@@ -566,7 +586,7 @@ function GetHelpContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ct-border">
-                    {filteredHospitals.map((h, i) => (
+                    {pagedHospitals.visible.map((h, i) => (
                       <tr key={h.name + i} className="hover:bg-ct-soft/60">
                         <td className="px-5 py-3 font-medium text-ct-text">{h.name}</td>
                         <td className="px-3 py-3 text-ct-secondary">{h.district}</td>
@@ -587,6 +607,13 @@ function GetHelpContent() {
                     ))}
                   </tbody>
                 </table>
+                {pagedHospitals.hasMore && (
+                  <div className="border-t border-ct-border p-3 text-center">
+                    <Button variant="outline" size="sm" onClick={() => setHospLimit((n) => n + 25)}>
+                      Show more hospitals ({pagedHospitals.remaining} remaining)
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </Card>

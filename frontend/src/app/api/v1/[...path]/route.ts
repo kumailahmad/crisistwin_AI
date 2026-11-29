@@ -43,6 +43,7 @@ import { handleDepartmentRoutes } from "@/lib/server/departmentApi";
 import { recoverStalePendingIncidents, runIncidentIntelligencePipeline } from "@/lib/server/routingAgent";
 import { getDbStatus, sendAdminAccountAlert, type SyncScope } from "@/lib/server/supabaseDb";
 import { buildCsv, computeAnalytics } from "@/lib/utils/analytics";
+import { buildDistrictNameMap } from "@/lib/utils/perf";
 import type {
   AlertItem,
   AssistantLanguage,
@@ -134,6 +135,10 @@ function scheduleBackground(fn: () => Promise<void>): void {
 }
 
 function scopesForRoute(route: string): SyncScope[] {
+  if (route === "auth/logout") return [];
+  if (route === "auth/login" || route === "auth/request-password-reset") return ["audit"];
+  if (route === "users/me" || route === "users/me/password") return ["users", "audit"];
+  if (route === "admin/ai/config" || route === "admin/settings") return ["agent", "audit"];
   const seg = route.split("/")[0] || "";
   if (seg === "alerts") return ["alerts", "notifications", "audit"];
   if (seg === "incidents") return ["incidents", "notifications", "audit"];
@@ -258,9 +263,12 @@ function roundApprox(n: number): number {
 function incidentOut(
   store: Store,
   i: StoredIncident,
-  opts: { publicView?: boolean; similar?: number; guestCode?: string } = {}
+  opts: { publicView?: boolean; summary?: boolean; similar?: number; guestCode?: string; districtMap?: Map<number, string> } = {}
 ) {
-  const district = i.district_id ? store.districts.find((d) => d.id === i.district_id) : null;
+  const districtName =
+    i.district_id !== null && i.district_id !== undefined
+      ? (opts.districtMap ? opts.districtMap.get(i.district_id) : store.districts.find((d) => d.id === i.district_id)?.name) ?? null
+      : null;
   const reporter =
     opts.publicView && i.user_id !== null ? store.users.find((u) => u.id === i.user_id) : null;
   const approxOnly = Boolean(opts.publicView && reporter?.privacy_prefs.share_approximate_only);
@@ -274,7 +282,7 @@ function incidentOut(
     longitude: approxOnly ? roundApprox(i.longitude) : i.longitude,
     place_text: approxOnly ? null : i.place_text,
     district_id: i.district_id,
-    district_name: district?.name ?? null,
+    district_name: districtName,
     status: i.status,
     assigned_team: i.assigned_team ?? null,
     created_at: i.created_at,
@@ -304,14 +312,16 @@ function incidentOut(
       assigned_department_id: i.assigned_department_id ?? null,
       assigned_department_name: i.assigned_department_name ?? null,
       escalated: Boolean(i.escalated),
-      history: i.history ?? [],
-      media: i.media_blobs.map((m) => ({
-        id: m.id,
-        width: m.width,
-        height: m.height,
-        size: m.size,
-        sha256: m.sha256,
-      })),
+      history: opts.summary ? [] : i.history ?? [],
+      media: opts.summary
+        ? []
+        : i.media_blobs.map((m) => ({
+            id: m.id,
+            width: m.width,
+            height: m.height,
+            size: m.size,
+            sha256: m.sha256,
+          })),
     });
   }
   if (opts.similar !== undefined) base.similar_nearby = opts.similar;
@@ -762,13 +772,16 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
       const maybeUser = wantAll ? getOptionalUser(req, store) : null;
       const includeAll = wantAll && maybeUser?.role === "admin";
 
+      const limit = Math.max(1, Math.min(300, Number(sp.get("limit") || "120") || 120));
+      const offset = Math.max(0, Number(sp.get("offset") || "0") || 0);
+
       if (includeAll) {
-        const dMap = new Map(store.districts.map((d) => [d.id, d.name]));
+        const dMap = buildDistrictNameMap(store.districts);
         let rows = [...store.alerts];
         if (did) rows = rows.filter((a) => a.district_ids.length === 0 || a.district_ids.includes(did));
         return {
           res: noStoreJson(
-            rows.map((a) => ({
+            rows.slice(offset, offset + limit).map((a) => ({
               ...a,
               district_names: a.district_ids.map((id) => dMap.get(id) ?? `District ${id}`),
             }))
@@ -779,18 +792,18 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
 
       const res = cachedPublicJson(req, {
         tag: "alerts",
-        key: `d=${did ?? "all"}&exp=${includeExpired ? 1 : 0}`,
+        key: `d=${did ?? "all"}&exp=${includeExpired ? 1 : 0}&l=${limit}&o=${offset}`,
         maxAge: 15,
         sMaxAge: 60,
         swr: 120,
         compute: () => {
-          const dMap = new Map(store.districts.map((d) => [d.id, d.name]));
+          const dMap = buildDistrictNameMap(store.districts);
           const now = Date.now();
           let rows = includeExpired
             ? store.alerts.filter((a) => a.status === "published" || a.status === "expired")
             : store.alerts.filter((a) => isAlertActive(a, now));
           if (did) rows = rows.filter((a) => a.district_ids.length === 0 || a.district_ids.includes(did));
-          return rows.map((a) => ({
+          return rows.slice(offset, offset + limit).map((a) => ({
             ...a,
             district_names: a.district_ids.map((id) => dMap.get(id) ?? `District ${id}`),
           }));
@@ -905,11 +918,17 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
   if (route === "notifications" && method === "GET") {
     const u = getUser(req, store);
     if (u instanceof NextResponse) return u;
-    const all = store.notifications.filter((n) => n.user_id === u.id);
-    const rows = paginateRows(all, req, 100, 200);
+    const summaryOnly = req.nextUrl.searchParams.get("summary") === "1";
+    let unread_count = 0;
+    const all: typeof store.notifications = [];
+    for (const n of store.notifications) {
+      if (n.user_id !== u.id) continue;
+      if (!n.read) unread_count++;
+      if (!summaryOnly) all.push(n);
+    }
     return noStoreJson({
-      items: rows,
-      unread_count: all.filter((n) => !n.read).length,
+      items: summaryOnly ? [] : paginateRows(all, req, 100, 200),
+      unread_count,
     });
   }
 
@@ -1141,7 +1160,7 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
     const did = req.nextUrl.searchParams.get("district_id");
     let rows = u.role === "admin" ? store.assessments : store.assessments.filter((a) => a.user_id === u.id);
     if (did) rows = rows.filter((a) => a.district_id === Number(did));
-    return NextResponse.json(rows);
+    return NextResponse.json(paginateRows(rows, req, 100, 300));
   }
 
   if (segs[0] === "risk" && segs[1] === "assessments" && segs.length === 3 && method === "GET") {
@@ -1214,7 +1233,7 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
       const u = getUser(req, store);
       if (u instanceof NextResponse) return u;
       const rows = u.role === "admin" ? store.simulations : store.simulations.filter((s) => s.user_id === u.id);
-      return NextResponse.json(rows.map(({ results: _r, ...rest }) => rest));
+      return NextResponse.json(paginateRows(rows, req, 100, 300).map(({ results: _r, ...rest }) => rest));
     }
   }
 
@@ -1487,11 +1506,13 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
       maxAge: 10,
       sMaxAge: 30,
       swr: 60,
-      compute: () =>
-        store.incidents
+      compute: () => {
+        const districtMap = buildDistrictNameMap(store.districts);
+        return store.incidents
           .filter((i) => i.status === "verified" || i.status === "response_assigned" || i.status === "resolved")
           .slice(offset, offset + limit)
-          .map((i) => incidentOut(store, i, { publicView: true })),
+          .map((i) => incidentOut(store, i, { publicView: true, districtMap }));
+      },
     });
     return { res, storeDurMs };
   }
@@ -1548,18 +1569,40 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
     if (method === "GET") {
       const admin = requireAdmin(req, store);
       if (admin instanceof NextResponse) return admin;
-      scheduleBackground(async () => {
-        await recoverStalePendingIncidents(store, 3);
-      });
+      const gInc = globalThis as unknown as { __ctLastIncidentRecoveryAt?: number };
+      const nowMs = Date.now();
+      if (!gInc.__ctLastIncidentRecoveryAt || nowMs - gInc.__ctLastIncidentRecoveryAt > 60_000) {
+        gInc.__ctLastIncidentRecoveryAt = nowMs;
+        scheduleBackground(async () => {
+          await recoverStalePendingIncidents(store, 3);
+        });
+      }
       const sp = req.nextUrl.searchParams;
+      const districtMap = buildDistrictNameMap(store.districts);
+      if (sp.get("minimal") === "1") {
+        return noStoreJson(
+          paginateRows(store.incidents, req, 200, 500).map((i) => ({
+            id: i.id,
+            code: i.code,
+            type: i.type,
+            district_name: i.district_id ? districtMap.get(i.district_id) ?? null : null,
+          }))
+        );
+      }
       const status = sp.get("status");
       const type = sp.get("type");
       const did = sp.get("district_id");
-      let rows = [...store.incidents];
-      if (status) rows = rows.filter((i) => i.status === status);
-      if (type) rows = rows.filter((i) => i.type === type);
-      if (did) rows = rows.filter((i) => i.district_id === Number(did));
-      return noStoreJson(paginateRows(rows, req, 200, 500).map((i) => incidentOut(store, i)));
+      const summary = sp.get("summary") === "1";
+      let rows = store.incidents;
+      if (status || type || did) {
+        rows = rows.filter((i) => {
+          if (status && i.status !== status) return false;
+          if (type && i.type !== type) return false;
+          if (did && i.district_id !== Number(did)) return false;
+          return true;
+        });
+      }
+      return noStoreJson(paginateRows(rows, req, 150, 500).map((i) => incidentOut(store, i, { summary, districtMap })));
     }
     if (method === "POST") {
       if (hasSessionCookie(req) && !verifyMutationOrigin(req)) {
@@ -2253,10 +2296,24 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
     if (method === "GET") {
       const admin = requireAdmin(req, store);
       if (admin instanceof NextResponse) return admin;
-      const sorted = [...store.users].sort(
+      const sp = req.nextUrl.searchParams;
+      const q = (sp.get("q") || "").trim().toLowerCase();
+      const roleFilter = sp.get("role") || "";
+      const statusFilter = sp.get("status") || "";
+      let filtered = store.users;
+      if (q || roleFilter || statusFilter) {
+        filtered = filtered.filter((u) => {
+          if (roleFilter && u.role !== roleFilter) return false;
+          if (statusFilter === "active" && !u.is_active) return false;
+          if (statusFilter === "inactive" && u.is_active) return false;
+          if (q && !`${u.full_name ?? ""} ${u.email} ${u.phone ?? ""}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+      }
+      const sorted = [...filtered].sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
-      return NextResponse.json(sorted.map((u) => userOut(u, store)));
+      return NextResponse.json(paginateRows(sorted, req, 200, 500).map((u) => userOut(u, store)));
     }
     if (method === "POST") {
       const admin = requireAdmin(req, store);
@@ -2505,7 +2562,12 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   let dbSaveDurMs = 0;
   // Read-only / incident POST & streaming chat avoid redundant full-store DB writes on every request
   const skipPostSave =
-    (m === "POST" && (route === "incidents" || route === "assistant/chat" || route === "incidents/track" || route === "department-manager/rules/test")) ||
+    (m === "POST" &&
+      (route === "auth/logout" ||
+        route === "incidents" ||
+        route === "assistant/chat" ||
+        route === "incidents/track" ||
+        route === "department-manager/rules/test")) ||
     res.headers.get("content-type")?.includes("text/event-stream");
   if (!skipPostSave && m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && res.status < 400) {
     const tDb = performance.now();

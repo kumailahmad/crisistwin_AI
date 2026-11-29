@@ -20,6 +20,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { admin, departmentManager, districts as districtsApi } from "@/lib/services";
 import type { Role, User } from "@/lib/types";
+import { slicePage } from "@/lib/utils/perf";
 
 export default function AdminUsers() {
   const toast = useToast();
@@ -53,6 +54,8 @@ export default function AdminUsers() {
   const districtNames = useMemo(() => new Map((ds.data ?? []).map((d) => [d.id, d.name])), [ds.data]);
   const departments = deptsQ.data ?? [];
 
+  const [visibleCount, setVisibleCount] = useState(25);
+
   const list = useMemo(
     () =>
       (q.data ?? []).filter((u) => {
@@ -66,6 +69,8 @@ export default function AdminUsers() {
       }),
     [q.data, search, roleFilter, statusFilter]
   );
+
+  const pagedUsers = useMemo(() => slicePage(list, visibleCount), [list, visibleCount]);
 
   async function issueReset(u: User) {
     setIssuingId(u.id);
@@ -191,7 +196,7 @@ export default function AdminUsers() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line/60">
-                {list.map((u) => {
+                {pagedUsers.visible.map((u) => {
                   const self = u.id === me?.id;
                   const dist = u.district_id ? districtNames.get(u.district_id) : null;
                   return (
@@ -268,6 +273,13 @@ export default function AdminUsers() {
                 })}
               </tbody>
             </table>
+            {pagedUsers.hasMore && (
+              <div className="border-t border-line p-3 text-center">
+                <Button variant="outline" size="sm" onClick={() => setVisibleCount((n) => n + 25)}>
+                  Show more users ({pagedUsers.remaining} remaining)
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>

@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
-import { Badge, Card, EmptyState, ErrorState, Notice, PageHeader, Select, Skeleton } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Notice, PageHeader, Select, Skeleton } from "@/components/ui";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { cn } from "@/lib/cn";
 import { fmtDate, useAsync } from "@/lib/hooks";
@@ -9,6 +9,7 @@ import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
 import { alerts, districts } from "@/lib/services";
 import { STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
 import type { AlertItem } from "@/lib/types";
+import { slicePage } from "@/lib/utils/perf";
 
 type AlertTab = "all" | "my_district" | "critical" | "high" | "resolved";
 
@@ -39,6 +40,7 @@ export default function CitizenAlertsPage() {
   const loc = useCitizenLocation(ds.data ?? STATIC_DISTRICT_OPTIONS);
   const [tab, setTab] = useState<AlertTab>("all");
   const [manualDistrictId, setManualDistrictId] = useState("");
+  const [visibleCount, setVisibleCount] = useState(15);
 
   const list = useAsync(
     () => (demo ? Promise.resolve([]) : alerts.list({ include_expired: true })),
@@ -70,6 +72,8 @@ export default function CitizenAlertsPage() {
       return true;
     });
   }, [list.data, tab, effectiveDistrictId]);
+
+  const paged = useMemo(() => slicePage(filtered, visibleCount), [filtered, visibleCount]);
 
   if (list.error) return <ErrorState message={list.error} onRetry={list.reload} />;
 
@@ -112,7 +116,10 @@ export default function CitizenAlertsPage() {
             type="button"
             role="tab"
             aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => {
+              setTab(t.id);
+              setVisibleCount(15);
+            }}
             className={cn(
               "min-h-[42px] rounded-xl border px-4 py-2 text-xs font-semibold transition",
               tab === t.id
@@ -144,7 +151,7 @@ export default function CitizenAlertsPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {filtered.map((a) => {
+          {paged.visible.map((a) => {
             const sev = SEVERITY_META[a.severity] ?? SEVERITY_META.advisory;
             const resolved =
               a.status === "expired" ||
@@ -200,6 +207,13 @@ export default function CitizenAlertsPage() {
               </Card>
             );
           })}
+          {paged.hasMore && (
+            <div className="flex justify-center pt-1">
+              <Button variant="outline" size="sm" onClick={() => setVisibleCount((n) => n + 15)}>
+                Show more alerts ({paged.remaining} remaining)
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

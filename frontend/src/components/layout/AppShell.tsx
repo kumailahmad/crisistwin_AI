@@ -137,7 +137,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     let alive = true;
     lastNotifFetchRef.current = { uid: user.id, at: now };
     notifApi
-      .list()
+      .unreadCount()
       .then((res) => {
         if (alive) setUnread(res.unread_count);
       })
