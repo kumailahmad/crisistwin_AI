@@ -5,6 +5,7 @@ const nextConfig = (phase) => ({
   reactStrictMode: true,
   poweredByHeader: false,
   compress: true,
+  serverExternalPackages: ["pg"],
   images: {
     formats: ["image/avif", "image/webp"],
   },
