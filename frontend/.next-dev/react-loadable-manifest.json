@@ -1,40 +1,4 @@
 {
-  "app/(app)/report/page.tsx -> @/components/incidents/LocationPicker": {
-    "id": "app/(app)/report/page.tsx -> @/components/incidents/LocationPicker",
-    "files": [
-      "static/chunks/_app-pages-browser_src_components_incidents_LocationPicker_tsx.js"
-    ]
-  },
-  "app/(app)/report/page.tsx -> @/components/incidents/Photos": {
-    "id": "app/(app)/report/page.tsx -> @/components/incidents/Photos",
-    "files": []
-  },
-  "app/(app)/report/page.tsx -> @/components/incidents/TrackReportBox": {
-    "id": "app/(app)/report/page.tsx -> @/components/incidents/TrackReportBox",
-    "files": [
-      "static/chunks/_app-pages-browser_src_components_incidents_TrackReportBox_tsx.js"
-    ]
-  },
-  "app/(app)/resources/page.tsx -> @/components/map/MapView": {
-    "id": "app/(app)/resources/page.tsx -> @/components/map/MapView",
-    "files": [
-      "static/chunks/_app-pages-browser_src_components_map_MapView_tsx.js"
-    ]
-  },
-  "components/incidents/LocationPicker.tsx -> ./LocationPickerInner": {
-    "id": "components/incidents/LocationPicker.tsx -> ./LocationPickerInner",
-    "files": [
-      "static/css/_app-pages-browser_src_components_incidents_LocationPickerInner_tsx.css",
-      "static/chunks/_app-pages-browser_src_components_incidents_LocationPickerInner_tsx.js"
-    ]
-  },
-  "components/map/MapView.tsx -> ./CrisisMap": {
-    "id": "components/map/MapView.tsx -> ./CrisisMap",
-    "files": [
-      "static/css/_app-pages-browser_src_components_map_CrisisMap_tsx.css",
-      "static/chunks/_app-pages-browser_src_components_map_CrisisMap_tsx.js"
-    ]
-  },
   "lib/services.ts -> @/lib/auth/token": {
     "id": "lib/services.ts -> @/lib/auth/token",
     "files": []

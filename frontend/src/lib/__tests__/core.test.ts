@@ -36,6 +36,15 @@ import {
   slicePage,
 } from "../utils/perf";
 import {
+  buildStructuredDataJsonLd,
+  GOOGLE_SITE_VERIFICATION,
+  pageSeo,
+  SITE_NAME,
+  SITE_URL,
+} from "../seo";
+import robots from "../../app/robots";
+import sitemap from "../../app/sitemap";
+import {
   INCIDENT_TYPES,
   type AlertItem,
   type Department,
@@ -676,6 +685,35 @@ test("mergeStoreStates preserves concurrent records across serverless instances 
   assert.equal(hasSubstantialUserData(merged), true);
 });
 
+test("SEO config preserves exact Google site verification tag, valid JSON-LD, pageSeo, sitemap, and robots", () => {
+  assert.equal(GOOGLE_SITE_VERIFICATION, "JKRlsMilBoh84La5fHgJe9DnZUlIhTVbSdIPSWsOWi8");
 
+  const jsonLd = buildStructuredDataJsonLd();
+  assert.equal(jsonLd.includes("<"), false);
+  const parsed = JSON.parse(jsonLd) as { "@context": string; "@graph": Array<{ "@type": string; name: string }> };
+  assert.equal(parsed["@context"], "https://schema.org");
+  assert.equal(parsed["@graph"][0]["@type"], "WebSite");
+  assert.equal(parsed["@graph"][0].name, SITE_NAME);
+  assert.equal(parsed["@graph"][1]["@type"], "WebApplication");
 
+  const pub = pageSeo({ title: "Public Alerts", description: "Live alerts across Balochistan.", path: "/alerts" });
+  assert.equal(pub.alternates.canonical, "/alerts");
+  assert.equal(pub.openGraph.title, `Public Alerts | ${SITE_NAME}`);
+  assert.equal(pub.twitter.card, "summary_large_image");
+  assert.equal("robots" in pub, false);
 
+  const priv = pageSeo({ title: "Sign In", description: "Sign in page.", path: "/login", noIndex: true });
+  assert.deepEqual(priv.robots, { index: false, follow: false });
+
+  const entries = sitemap();
+  const urls = entries.map((e) => e.url);
+  assert.ok(urls.includes(SITE_URL));
+  assert.ok(urls.includes(`${SITE_URL}/alerts`));
+  assert.ok(urls.includes(`${SITE_URL}/about`));
+  assert.equal(urls.some((u) => u.endsWith("/admin") || u.endsWith("/login")), false);
+
+  const robotsConfig = robots();
+  assert.equal(robotsConfig.sitemap, `${SITE_URL}/sitemap.xml`);
+  const rules = Array.isArray(robotsConfig.rules) ? robotsConfig.rules[0] : robotsConfig.rules;
+  assert.ok(Array.isArray(rules.disallow) && rules.disallow.includes("/admin") && rules.disallow.includes("/api/"));
+});
