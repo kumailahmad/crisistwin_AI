@@ -1,5 +1,4 @@
 {
-  "/offline/page": "app/offline/page.js",
-  "/(app)/assistant/page": "app/(app)/assistant/page.js",
-  "/(app)/about/page": "app/(app)/about/page.js"
+  "/page": "app/page.js",
+  "/offline/page": "app/offline/page.js"
 }

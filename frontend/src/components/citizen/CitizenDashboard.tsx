@@ -35,52 +35,44 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
   );
 
   const alertCount = publicAlerts.data?.length ?? 0;
-  const latestAlert = publicAlerts.data?.[0] ?? null;
   const myReportCount = myReports.data?.length ?? 0;
 
-  const portalDestinations = [
+  const portalButtons = [
     {
-      title: "Latest Public Alerts",
-      detail: publicAlerts.loading
-        ? "Checking verified advisories…"
+      title: "Public Alerts",
+      meta: publicAlerts.loading
+        ? "Checking…"
         : alertCount === 0
-          ? "No active warnings · View alert archive"
-          : `${alertCount} verified alert${alertCount === 1 ? "" : "s"} · ${latestAlert?.title ?? "View details"}`,
+          ? "No active warnings"
+          : `${alertCount} active alert${alertCount === 1 ? "" : "s"}`,
       href: "/alerts",
       icon: ShieldAlert,
-      accent: "text-[#DC454D]",
+      iconBg: "bg-[#DC454D]/12 text-[#DC454D]",
     },
     {
       title: "Emergency Help",
-      detail: "Hospitals, ambulance, rescue centers, fire & 15 helplines",
+      meta: "Hospitals & 15",
       href: "/resources",
       icon: Hospital,
-      accent: "text-[#0b8a99] dark:text-[#21C7D9]",
+      iconBg: "bg-[#21C7D9]/15 text-[#0b8a99] dark:text-[#21C7D9]",
     },
     {
-      title: "AI Emergency Assistant",
-      detail: "Preparedness & safety guidance in English · اردو · بلوچی",
+      title: "AI Assistant",
+      meta: "EN · Urdu · Balochi",
       href: "/assistant",
       icon: Bot,
-      accent: "text-[#0b8a99] dark:text-[#21C7D9]",
+      iconBg: "bg-[#21C7D9]/15 text-[#0b8a99] dark:text-[#21C7D9]",
     },
     {
-      title: user ? "My Reports & Tracking" : "Track My Report",
-      detail: user
+      title: user ? "My Reports" : "Track Report",
+      meta: user
         ? myReportCount === 0
-          ? "View live status of your submitted reports"
-          : `${myReportCount} submitted report${myReportCount === 1 ? "" : "s"} · Check progress`
-        : "Look up report status with your Reference ID & PIN",
+          ? "View status"
+          : `${myReportCount} report${myReportCount === 1 ? "" : "s"}`
+        : "Ref ID & PIN",
       href: "/report#track",
       icon: ClipboardCheck,
-      accent: "text-amber-700 dark:text-[#E9A23B]",
-    },
-    {
-      title: "About & Balochistan Districts",
-      detail: "How CRISISTWIN AI works, 26 districts, privacy & safety guide",
-      href: "/about",
-      icon: Info,
-      accent: "text-ct-secondary",
+      iconBg: "bg-[#E9A23B]/15 text-amber-700 dark:text-[#E9A23B]",
     },
   ] as const;
 
@@ -146,7 +138,7 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
       )}
 
       {/* Main Clean Zero-Scroll Home Split */}
-      <div className="grid min-w-0 flex-1 grid-cols-1 gap-3.5 sm:gap-5 lg:min-h-0 lg:grid-cols-12 lg:items-stretch">
+      <div className="grid min-w-0 grid-cols-1 gap-3.5 sm:gap-5 lg:my-auto lg:grid-cols-12 lg:items-stretch">
         {/* Primary Focal Anchor: Report an Emergency + Balochistan Map Outline */}
         <section
           aria-labelledby="sec-report-cta"
@@ -201,41 +193,62 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
           </div>
         </section>
 
-        {/* Right Clean Portal Directory (all data lives cleanly inside dedicated pages) */}
+        {/* Right Compact Action Button Grid */}
         <nav
           aria-label="Citizen sections"
-          className="flex min-w-0 flex-col justify-between overflow-hidden rounded-3xl border border-ct-border bg-ct-surface shadow-card lg:col-span-5"
+          className="flex min-w-0 flex-col justify-center rounded-3xl border border-ct-border bg-ct-surface p-4 shadow-card sm:p-5 lg:col-span-5"
         >
-          <div className="border-b border-ct-border px-4 py-3 sm:px-5 sm:py-3.5">
-            <h2 className="text-sm font-bold tracking-tight text-ct-text">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-[0.12em] text-ct-muted">
               Emergency Services
             </h2>
+            <span className="text-[11px] font-medium text-ct-muted">Quick access</span>
           </div>
 
-          <div className="flex min-w-0 flex-1 flex-col divide-y divide-ct-border">
-            {portalDestinations.map((item) => {
+          <div className="grid grid-cols-2 gap-2.5">
+            {portalButtons.map((item) => {
               const Icon = item.icon;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className="group flex min-w-0 flex-1 items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-ct-soft/70 sm:px-5 sm:py-3"
+                  className="group flex min-h-[82px] min-w-0 flex-col justify-between rounded-2xl border border-ct-border bg-ct-bg/65 p-3 transition hover:border-[#21C7D9] hover:bg-ct-surface hover:shadow-sm active:scale-[0.99]"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ct-soft text-ct-text transition group-hover:bg-[#21C7D9]/15 sm:h-10 sm:w-10">
-                      <Icon className={`h-[18px] w-[18px] ${item.accent}`} />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${item.iconBg}`}>
+                      <Icon className="h-4 w-4" />
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-ct-text group-hover:text-[#0b8a99] dark:group-hover:text-[#21C7D9]">
-                        {item.title}
-                      </p>
-                      <p className="truncate text-xs text-ct-muted">{item.detail}</p>
-                    </div>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-ct-muted opacity-70 transition group-hover:translate-x-0.5 group-hover:text-[#0b8a99] group-hover:opacity-100 dark:group-hover:text-[#21C7D9]" />
                   </div>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-ct-muted transition group-hover:translate-x-0.5 group-hover:text-[#0b8a99] dark:group-hover:text-[#21C7D9]" />
+                  <div className="mt-2.5 min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-ct-text group-hover:text-[#0b8a99] dark:group-hover:text-[#21C7D9]">
+                      {item.title}
+                    </p>
+                    <p className="truncate text-[11px] text-ct-muted">{item.meta}</p>
+                  </div>
                 </Link>
               );
             })}
+
+            <Link
+              href="/about"
+              className="group col-span-2 flex min-h-[50px] min-w-0 items-center justify-between gap-3 rounded-2xl border border-ct-border bg-ct-bg/65 px-3.5 py-2.5 transition hover:border-[#21C7D9] hover:bg-ct-surface hover:shadow-sm active:scale-[0.99]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-ct-soft text-ct-secondary">
+                  <Info className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-semibold text-ct-text group-hover:text-[#0b8a99] dark:group-hover:text-[#21C7D9]">
+                    About &amp; Balochistan Districts
+                  </p>
+                </div>
+              </div>
+              <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-ct-muted">
+                26 Districts
+                <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5 group-hover:text-[#0b8a99] dark:group-hover:text-[#21C7D9]" />
+              </span>
+            </Link>
           </div>
         </nav>
       </div>
