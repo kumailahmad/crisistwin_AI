@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { auth as authApi } from "@/lib/services";
 import { clearCache } from "@/lib/hooks";
-import { isGuestChosen, setDemo, setGuestChosen, setToken } from "@/lib/auth/token";
+import { getToken, isGuestChosen, setDemo, setGuestChosen, setToken } from "@/lib/auth/token";
 import type { User } from "@/lib/types";
 
 type Ctx = {
@@ -70,6 +70,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Clear legacy browser-only demo flag if left behind from older versions
       setDemo(false);
       setGuestChosenState(isGuestChosen());
+      const hasToken = Boolean(getToken());
+      const hasCookieHint =
+        typeof document !== "undefined" &&
+        document.cookie.split(";").some((c) => c.trim().startsWith("ct_logged_in=1"));
+      const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
+      const onProtectedOrAuthRoute = /^\/(admin|department|profile|notifications|login|staff-access)/.test(pathname);
+
+      if (!hasToken && !hasCookieHint && !onProtectedOrAuthRoute) {
+        setLoading(false);
+        return;
+      }
+
       try {
         const res = await authApi.session();
         if (res.user) {

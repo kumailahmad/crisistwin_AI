@@ -80,7 +80,7 @@ export default function CitizenAlertsPage() {
         subtitle="Only verified official alerts published by emergency administrators are shown."
         actions={
           <Select
-            className="w-56"
+            className="w-full sm:w-56"
             value={manualDistrictId || (loc.selectedDistrictId ? String(loc.selectedDistrictId) : "")}
             onChange={(e) => {
               setManualDistrictId(e.target.value);

@@ -208,11 +208,8 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
         >
           <div className="border-b border-ct-border px-4 py-3 sm:px-5 sm:py-3.5">
             <h2 className="text-sm font-bold tracking-tight text-ct-text">
-              Explore Emergency Services
+              Emergency Services
             </h2>
-            <p className="text-xs text-ct-muted">
-              Open each dedicated section directly
-            </p>
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col divide-y divide-ct-border">
@@ -242,22 +239,6 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
           </div>
         </nav>
       </div>
-
-      {/* Quiet Bottom Strip */}
-      <footer className="hidden items-center justify-between gap-4 border-t border-ct-border/80 pt-2.5 text-xs text-ct-muted lg:flex">
-        <span>CRISISTWIN AI · Balochistan Emergency &amp; Digital Twin System</span>
-        <div className="flex items-center gap-4">
-          <Link href="/about#safety" className="hover:text-ct-text">
-            Safety Guidelines
-          </Link>
-          <Link href="/about#privacy" className="hover:text-ct-text">
-            Privacy
-          </Link>
-          <Link href="/staff-access" className="hover:text-ct-text">
-            Staff Sign-In
-          </Link>
-        </div>
-      </footer>
     </div>
   );
 }

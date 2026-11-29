@@ -646,6 +646,26 @@ export async function retryNotificationLog(store: Store, log: NotificationLog): 
   return log;
 }
 
+/** Clear abandoned processing locks when a previous serverless invocation terminated mid-run. */
+export function recoverStaleProcessingIncidents(store: Store, staleMs = 60_000, nowMs = Date.now()): number {
+  let recovered = 0;
+  for (const inc of store.incidents) {
+    if (
+      inc.processing_lock_at &&
+      nowMs - inc.processing_lock_at > staleMs &&
+      inc.ai_analysis_status === "processing"
+    ) {
+      inc.processing_lock_at = null;
+      inc.ai_analysis_status = "pending";
+      if (inc.workflow_status === "ai_processing") {
+        inc.workflow_status = "awaiting_verification";
+      }
+      recovered++;
+    }
+  }
+  return recovered;
+}
+
 /**
  * Centralized Incident Intelligence & Routing Agent.
  * Idempotent per incident processing cycle; AI only recommends classification while deterministic rules assign departments.
@@ -655,6 +675,7 @@ export async function runIncidentIntelligencePipeline(
   incidentId: number,
   opts: { forceReprocess?: boolean } = {}
 ): Promise<void> {
+  recoverStaleProcessingIncidents(store);
   const inc = store.incidents.find((i) => i.id === incidentId);
   if (!inc) return;
 

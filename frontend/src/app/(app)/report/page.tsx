@@ -331,21 +331,22 @@ export default function ReportEmergencyPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8">
+    <div className="mx-auto max-w-4xl space-y-5">
       <PageHeader
         title="Report Emergency"
-        subtitle="Follow these 5 simple steps to share what is happening and where help is needed."
+        subtitle="Share what is happening and where help is needed."
       />
 
       {/* Immediate Danger Banner */}
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#DC454D]/40 bg-[#DC454D]/10 p-4 text-sm text-ct-text">
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#DC454D]/40 bg-[#DC454D]/10 p-3.5 text-sm text-ct-text">
         <ShieldAlert className="h-5 w-5 shrink-0 text-[#DC454D]" />
-        <p className="min-w-[220px] flex-1">
-          <strong>Life-threatening danger?</strong> Call <strong>Police 15</strong> first. Reports submitted here are reviewed by coordinators.
+        <p className="min-w-[200px] flex-1">
+          <strong>Life-threatening danger?</strong> Call <strong>Police 15</strong> first.
+          {!user && " Guest reports receive a private Reference ID and PIN."}
         </p>
         <a
           href="tel:15"
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#DC454D] px-4 py-2 font-bold text-white hover:bg-[#c53a42]"
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#DC454D] px-4 py-2 font-bold text-white hover:bg-[#c53a42]"
         >
           <Phone className="h-4 w-4" />
           Call 15
@@ -357,12 +358,6 @@ export default function ReportEmergencyPage() {
           <span className="flex items-center gap-2 font-semibold">
             <WifiOff className="h-4 w-4 shrink-0" /> Offline mode: saved drafts stay in this browser until connectivity returns.
           </span>
-        </Notice>
-      )}
-
-      {!user && (
-        <Notice tone="cyan">
-          Guest reporting is active — your report is submitted directly to Balochistan response coordinators with a private Reference ID and Verification PIN.
         </Notice>
       )}
 

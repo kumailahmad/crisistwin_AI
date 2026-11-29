@@ -1,9 +1,14 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap");
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
   color-scheme: light;
+  --font-display: "Plus Jakarta Sans";
+  --font-body: "DM Sans";
+  --font-mono: "JetBrains Mono";
   --ct-bg: #F4F7FA;
   --ct-surface: #FFFFFF;
   --ct-surface-soft: #EAF0F6;

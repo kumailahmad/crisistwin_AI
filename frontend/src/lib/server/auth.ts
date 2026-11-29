@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 const SECRET = () => process.env.SECRET_KEY || "dev-only-change-me";
 const TOKEN_MINUTES = () => Number(process.env.ACCESS_TOKEN_MINUTES || "60");
 export const SESSION_COOKIE = "ct_session";
+export const LOGGED_IN_HINT_COOKIE = "ct_logged_in";
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -119,6 +120,19 @@ export function sessionCookieConfig(req: NextRequest, clear = false) {
   return {
     name: SESSION_COOKIE,
     httpOnly: true,
+    secure,
+    sameSite: (secure ? "none" : "lax") as "none" | "lax",
+    partitioned: secure || undefined,
+    path: "/",
+    maxAge: clear ? 0 : TOKEN_MINUTES() * 60,
+  };
+}
+
+export function loggedInHintCookieConfig(req: NextRequest, clear = false) {
+  const secure = isHttpsRequest(req);
+  return {
+    name: LOGGED_IN_HINT_COOKIE,
+    httpOnly: false,
     secure,
     sameSite: (secure ? "none" : "lax") as "none" | "lax",
     partitioned: secure || undefined,

@@ -1,7 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { kmBetween } from "@/lib/server/geo";
 import type { District } from "@/lib/types";
 
 export type GeoPermState = "granted" | "prompt" | "denied" | "unsupported";
@@ -14,12 +13,14 @@ export interface CitizenLocationState {
   locating: boolean;
   error: string | null;
   selectedDistrictId: number | null;
-  setSelectedDistrictId: (id: number | null) => void;
+  cachedDistrictName: string | null;
+  setSelectedDistrictId: (id: number | null, name?: string | null) => void;
   requestGps: () => Promise<{ lat: number; lon: number; accuracy: number } | null>;
 }
 
 const GEO_CACHE_KEY = "ct_citizen_geo";
 const DIST_CACHE_KEY = "ct_citizen_district";
+const DIST_NAME_CACHE_KEY = "ct_citizen_district_name";
 
 export function useCitizenLocation(districtsList: District[] = []): CitizenLocationState {
   const { user } = useAuth();
@@ -30,6 +31,7 @@ export function useCitizenLocation(districtsList: District[] = []): CitizenLocat
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [localDistrictId, setLocalDistrictId] = useState<number | null>(null);
+  const [cachedDistrictName, setCachedDistrictName] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -60,16 +62,29 @@ export function useCitizenLocation(districtsList: District[] = []): CitizenLocat
         const n = Number(cachedDist);
         if (Number.isFinite(n) && n > 0) setLocalDistrictId(n);
       }
+      const cachedName = localStorage.getItem(DIST_NAME_CACHE_KEY);
+      if (cachedName) setCachedDistrictName(cachedName);
     } catch {
       /* ignore */
     }
   }, []);
 
-  const setSelectedDistrictId = useCallback((id: number | null) => {
+  const setSelectedDistrictId = useCallback((id: number | null, name?: string | null) => {
     setLocalDistrictId(id);
+    if (name !== undefined) {
+      setCachedDistrictName(name);
+    } else if (!id) {
+      setCachedDistrictName(null);
+    }
     try {
-      if (id) localStorage.setItem(DIST_CACHE_KEY, String(id));
-      else localStorage.removeItem(DIST_CACHE_KEY);
+      if (id) {
+        localStorage.setItem(DIST_CACHE_KEY, String(id));
+        if (name) localStorage.setItem(DIST_NAME_CACHE_KEY, name);
+        else if (name === null) localStorage.removeItem(DIST_NAME_CACHE_KEY);
+      } else {
+        localStorage.removeItem(DIST_CACHE_KEY);
+        localStorage.removeItem(DIST_NAME_CACHE_KEY);
+      }
     } catch {
       /* ignore */
     }
@@ -127,9 +142,18 @@ export function useCitizenLocation(districtsList: District[] = []): CitizenLocat
     }
   }, [user?.district_id, localDistrictId]);
 
-  // Keep reference to districtsList / kmBetween purely to avoid unused import lint if expanded later
-  void districtsList;
-  void kmBetween;
+  useEffect(() => {
+    if (!selectedDistrictId || !districtsList.length) return;
+    const match = districtsList.find((d) => d.id === selectedDistrictId);
+    if (match && match.name !== cachedDistrictName) {
+      setCachedDistrictName(match.name);
+      try {
+        localStorage.setItem(DIST_NAME_CACHE_KEY, match.name);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [selectedDistrictId, districtsList, cachedDistrictName]);
 
   return {
     lat,
@@ -139,6 +163,7 @@ export function useCitizenLocation(districtsList: District[] = []): CitizenLocat
     locating,
     error,
     selectedDistrictId,
+    cachedDistrictName,
     setSelectedDistrictId,
     requestGps,
   };

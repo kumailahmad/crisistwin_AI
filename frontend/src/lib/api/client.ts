@@ -56,9 +56,23 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     setToken(null);
     if (typeof window !== "undefined") window.dispatchEvent(new Event("ct:unauthorized"));
   }
-  if (!res.ok) throw new ApiError(res.status, detail(await res.json().catch(() => ({})), res.statusText));
+  if (!res.ok) {
+    const fallback = res.statusText || `Request failed (${res.status})`;
+    throw new ApiError(res.status, detail(await res.json().catch(() => ({})), fallback));
+  }
   if (res.status === 204) return undefined as T;
-  return (res.headers.get("content-type")?.includes("json") ? res.json() : res.blob()) as Promise<T>;
+  const ctype = res.headers.get("content-type") || "";
+  if (ctype.includes("json")) {
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new ApiError(res.status || 502, "Received an invalid JSON response from the server. Please try again.");
+    }
+  }
+  if (ctype.includes("text/html")) {
+    throw new ApiError(res.status || 502, "The server returned an unexpected page response. Please refresh and try again.");
+  }
+  return (await res.blob()) as T;
 }
 
 export const isNetworkError = (e: unknown) => e instanceof ApiError && e.status === 0;
