@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { encodeMediaBufferCached } from "../utils/perf";
 import type { Store, StoredIncident, StoredUser } from "./store";
+import { hasSubstantialUserData, mergeStoreStates, shouldAbortOverwriteEmptyFallback } from "./storeMerge";
 
 export type PersistenceMode = "supabase-postgres" | "postgres" | "supabase-rest" | "file-backed-tmp";
 export type SyncScope =
@@ -13,22 +14,50 @@ export type SyncScope =
   | "agent"
   | "alerts"
   | "notifications"
-  | "audit";
+  | "audit"
+  | "assessments"
+  | "simulations"
+  | "resources"
+  | "datasets"
+  | "districts"
+  | "aiLogs"
+  | "settings";
 
 export interface DbStatus {
   mode: PersistenceMode;
   connected: boolean;
   provider_label: string;
   error: string | null;
+  version?: number;
+  updatedAt?: string | null;
 }
+
+const SCHEMA_VERSION = 2;
 
 const g = globalThis as unknown as {
   __ctPgPool?: Pool | null;
   __ctPgPoolKey?: string;
   __ctDbStatus?: DbStatus;
   __ctReadyPools?: WeakSet<Pool>;
+  __ctSchemaVersion?: number;
   __ctSchemaInFlight?: WeakMap<Pool, Promise<void>>;
+  __ctDbWriteChain?: Promise<unknown>;
 };
+
+export function isDatabaseConfigured(): boolean {
+  const { url } = normalizeDatabaseUrl(process.env.DATABASE_URL);
+  if (url) return true;
+  const supaUrl = validateHttpsExternalUrl(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const supaKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  return Boolean(supaUrl && supaKey);
+}
+
+function runSerializedDbWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = g.__ctDbWriteChain ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  g.__ctDbWriteChain = next.catch(() => undefined);
+  return next;
+}
 
 /** Strip userinfo (username/password) from any URL or error message before logging or returning to UI. */
 export function redactDbError(raw: unknown): string {
@@ -224,18 +253,43 @@ function getPool(): Pool | null {
 
 async function ensureSchema(pool: Pool): Promise<void> {
   const ready = (g.__ctReadyPools ??= new WeakSet<Pool>());
-  if (ready.has(pool)) return;
+  if (g.__ctSchemaVersion === SCHEMA_VERSION && ready.has(pool)) return;
   const inflight = (g.__ctSchemaInFlight ??= new WeakMap<Pool, Promise<void>>());
   const existing = inflight.get(pool);
   if (existing) return existing;
 
   const task = (async () => {
+    const checkRes = await pool
+      .query<{ ready: boolean }>(`
+        SELECT (
+          to_regclass('public.ct_app_state') IS NOT NULL
+          AND to_regclass('public.ct_districts') IS NOT NULL
+          AND to_regclass('public.ct_datasets') IS NOT NULL
+          AND to_regclass('public.ct_resources') IS NOT NULL
+          AND to_regclass('public.ct_risk_assessments') IS NOT NULL
+          AND to_regclass('public.ct_simulations') IS NOT NULL
+          AND to_regclass('public.ct_ai_logs') IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'ct_app_state' AND column_name = 'version'
+          )
+        ) AS ready
+      `)
+      .catch(() => null);
+    if (checkRes?.rows[0]?.ready) {
+      g.__ctSchemaVersion = SCHEMA_VERSION;
+      ready.add(pool);
+      return;
+    }
+
     await pool.query(`
     CREATE TABLE IF NOT EXISTS ct_app_state (
       id TEXT PRIMARY KEY,
       payload JSONB NOT NULL,
+      version BIGINT NOT NULL DEFAULT 1,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE ct_app_state ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
 
     CREATE TABLE IF NOT EXISTS ct_users (
       id INTEGER PRIMARY KEY,
@@ -503,6 +557,84 @@ async function ensureSchema(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_agent_exec_idem ON agent_execution_logs(idempotency_key);
 
+    CREATE TABLE IF NOT EXISTS ct_districts (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      province TEXT NOT NULL,
+      area_km2 DOUBLE PRECISION,
+      population BIGINT,
+      data_source TEXT,
+      verified BOOLEAN NOT NULL DEFAULT FALSE,
+      has_boundary BOOLEAN NOT NULL DEFAULT FALSE,
+      geometry JSONB
+    );
+
+    CREATE TABLE IF NOT EXISTS ct_datasets (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      source TEXT NOT NULL,
+      description TEXT,
+      verified BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ct_resources (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      district_id INTEGER,
+      latitude DOUBLE PRECISION NOT NULL,
+      longitude DOUBLE PRECISION NOT NULL,
+      phone TEXT,
+      address TEXT,
+      source TEXT NOT NULL,
+      verified BOOLEAN NOT NULL DEFAULT FALSE,
+      capacity INTEGER,
+      availability_status TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_ct_resources_type_dist ON ct_resources(type, district_id);
+
+    CREATE TABLE IF NOT EXISTS ct_risk_assessments (
+      id INTEGER PRIMARY KEY,
+      district_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      inputs JSONB NOT NULL,
+      result JSONB NOT NULL,
+      score DOUBLE PRECISION,
+      category TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ct_assessments_user_created ON ct_risk_assessments(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ct_assessments_district ON ct_risk_assessments(district_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS ct_simulations (
+      id INTEGER PRIMARY KEY,
+      district_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      params JSONB NOT NULL,
+      status TEXT NOT NULL,
+      results JSONB,
+      created_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ct_simulations_user_created ON ct_simulations(user_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS ct_ai_logs (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER,
+      language TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      district_id INTEGER,
+      status TEXT NOT NULL,
+      latency_ms INTEGER NOT NULL,
+      prompt_chars INTEGER NOT NULL,
+      reply_chars INTEGER NOT NULL,
+      error_message TEXT,
+      created_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ct_ai_logs_created ON ct_ai_logs(created_at DESC);
+
     CREATE INDEX IF NOT EXISTS idx_ct_users_role_active ON ct_users(role, is_active);
     CREATE INDEX IF NOT EXISTS idx_ct_users_dept ON ct_users(department_id);
     CREATE INDEX IF NOT EXISTS idx_ct_incidents_status_dist_created ON ct_incidents(status, district_id, created_at DESC);
@@ -523,6 +655,12 @@ async function ensureSchema(pool: Pool): Promise<void> {
     ALTER TABLE ct_alerts ENABLE ROW LEVEL SECURITY;
     ALTER TABLE ct_notifications ENABLE ROW LEVEL SECURITY;
     ALTER TABLE ct_audit_logs ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ct_districts ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ct_datasets ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ct_resources ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ct_risk_assessments ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ct_simulations ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ct_ai_logs ENABLE ROW LEVEL SECURITY;
     ALTER TABLE departments ENABLE ROW LEVEL SECURITY;
     ALTER TABLE department_districts ENABLE ROW LEVEL SECURITY;
     ALTER TABLE department_contacts ENABLE ROW LEVEL SECURITY;
@@ -536,6 +674,7 @@ async function ensureSchema(pool: Pool): Promise<void> {
     ALTER TABLE escalation_logs ENABLE ROW LEVEL SECURITY;
     ALTER TABLE agent_execution_logs ENABLE ROW LEVEL SECURITY;
   `);
+    g.__ctSchemaVersion = SCHEMA_VERSION;
     ready.add(pool);
   })().finally(() => {
     inflight.delete(pool);
@@ -580,7 +719,52 @@ export function hydrateStoreFromDbPayload(raw: SerializedStorePayload): Store | 
   };
 }
 
-export async function initAndLoadPostgresStore(): Promise<{ store: Store | null; status: DbStatus }> {
+export async function fetchRemoteAppStateVersion(): Promise<{
+  version: number | null;
+  updatedAt: string | null;
+  connected: boolean;
+}> {
+  const pool = getPool();
+  if (!pool) {
+    const supaUrl = validateHttpsExternalUrl(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL);
+    const supaKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    if (!supaUrl || !supaKey) return { version: null, updatedAt: null, connected: false };
+    try {
+      const endpoint = new URL("/rest/v1/ct_app_state?id=eq.primary&select=updated_at", supaUrl);
+      const res = await fetch(endpoint.toString(), {
+        headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return { version: null, updatedAt: null, connected: false };
+      const rows = (await res.json()) as { updated_at?: string }[];
+      return { version: null, updatedAt: rows[0]?.updated_at ?? null, connected: true };
+    } catch {
+      return { version: null, updatedAt: null, connected: false };
+    }
+  }
+  try {
+    await ensureSchema(pool);
+    const res = await pool.query<{ version: string | number; updated_at: string }>(
+      "SELECT version, updated_at::text FROM ct_app_state WHERE id = $1 LIMIT 1",
+      ["primary"]
+    );
+    const row = res.rows[0];
+    return {
+      version: row ? Number(row.version) : 0,
+      updatedAt: row?.updated_at ?? null,
+      connected: true,
+    };
+  } catch {
+    return { version: null, updatedAt: null, connected: false };
+  }
+}
+
+export async function initAndLoadPostgresStore(): Promise<{
+  store: Store | null;
+  status: DbStatus;
+  version: number;
+  updatedAt: string | null;
+}> {
   const pool = getPool();
   if (!pool) {
     // Try optional Supabase REST API if SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are provided without DATABASE_URL
@@ -590,26 +774,102 @@ export async function initAndLoadPostgresStore(): Promise<{ store: Store | null;
       if (invalidReason) restRes.status.error = invalidReason;
     }
     g.__ctDbStatus = restRes.status;
-    return restRes;
+    return {
+      store: restRes.store,
+      status: restRes.status,
+      version: 0,
+      updatedAt: restRes.status.updatedAt ?? null,
+    };
   }
 
   const { mode } = classifyDatabaseUrl(process.env.DATABASE_URL);
   const label = mode === "supabase-postgres" ? "Supabase PostgreSQL" : "PostgreSQL";
   try {
     await ensureSchema(pool);
-    const res = await pool.query<{ payload: SerializedStorePayload }>(
-      "SELECT payload FROM ct_app_state WHERE id = $1 LIMIT 1",
+    const res = await pool.query<{ payload: SerializedStorePayload; version: string | number; updated_at: string }>(
+      "SELECT payload, version, updated_at::text FROM ct_app_state WHERE id = $1 LIMIT 1",
       ["primary"]
     );
+    const loaded = res.rows[0]?.payload ? hydrateStoreFromDbPayload(res.rows[0].payload) : null;
+    const version = res.rows[0] ? Number(res.rows[0].version) : 0;
+    const updatedAt = res.rows[0]?.updated_at ?? null;
+
+    if (loaded) {
+      // Recover any risk assessments or simulations present in normalized tables if ct_app_state missed them
+      const [assessRows, simRows] = await Promise.all([
+        pool
+          .query<{
+            id: number;
+            district_id: number;
+            user_id: number;
+            inputs: Record<string, number | null>;
+            result: Store["assessments"][number]["result"];
+            score: number | null;
+            category: Store["assessments"][number]["category"];
+            created_at: string;
+          }>("SELECT id, district_id, user_id, inputs, result, score, category, created_at::text FROM ct_risk_assessments ORDER BY id DESC")
+          .catch(() => null),
+        pool
+          .query<{
+            id: number;
+            district_id: number;
+            user_id: number;
+            params: Record<string, unknown>;
+            status: string;
+            results: Store["simulations"][number]["results"];
+            created_at: string;
+          }>("SELECT id, district_id, user_id, params, status, results, created_at::text FROM ct_simulations ORDER BY id DESC")
+          .catch(() => null),
+      ]);
+      if (assessRows && assessRows.rows.length > 0) {
+        const seen = new Set(loaded.assessments.map((a) => a.id));
+        for (const r of assessRows.rows) {
+          if (!seen.has(r.id)) {
+            loaded.assessments.push({
+              id: r.id,
+              district_id: r.district_id,
+              user_id: r.user_id,
+              inputs: r.inputs,
+              result: r.result,
+              score: r.score,
+              category: r.category,
+              created_at: r.created_at,
+            });
+            loaded.nextId.assessment = Math.max(loaded.nextId.assessment, r.id + 1);
+          }
+        }
+        loaded.assessments.sort((a, b) => b.id - a.id);
+      }
+      if (simRows && simRows.rows.length > 0) {
+        const seen = new Set(loaded.simulations.map((s) => s.id));
+        for (const r of simRows.rows) {
+          if (!seen.has(r.id)) {
+            loaded.simulations.push({
+              id: r.id,
+              district_id: r.district_id,
+              user_id: r.user_id,
+              params: r.params,
+              status: r.status,
+              results: r.results,
+              created_at: r.created_at,
+            });
+            loaded.nextId.simulation = Math.max(loaded.nextId.simulation, r.id + 1);
+          }
+        }
+        loaded.simulations.sort((a, b) => b.id - a.id);
+      }
+    }
+
     const status: DbStatus = {
       mode,
       connected: true,
       provider_label: label,
       error: null,
+      version,
+      updatedAt,
     };
     g.__ctDbStatus = status;
-    const loaded = res.rows[0]?.payload ? hydrateStoreFromDbPayload(res.rows[0].payload) : null;
-    return { store: loaded, status };
+    return { store: loaded, status, version, updatedAt };
   } catch (err) {
     const status: DbStatus = {
       mode,
@@ -618,99 +878,157 @@ export async function initAndLoadPostgresStore(): Promise<{ store: Store | null;
       error: redactDbError(err),
     };
     g.__ctDbStatus = status;
-    return { store: null, status };
+    return { store: null, status, version: 0, updatedAt: null };
   }
 }
 
 export async function saveStoreToDatabase(
   store: Store,
-  opts: { scopes?: SyncScope[] } = {}
+  opts: {
+    scopes?: SyncScope[];
+    expectedVersion?: number;
+    localFromDb?: boolean;
+    allowInitialSeed?: boolean;
+  } = {}
 ): Promise<DbStatus> {
-  const pool = getPool();
-  if (!pool) {
-    const restStatus = await saveViaSupabaseRest(store);
-    if (!restStatus.connected && restStatus.mode === "file-backed-tmp") {
-      const { invalidReason } = classifyDatabaseUrl(process.env.DATABASE_URL);
-      if (invalidReason) restStatus.error = invalidReason;
+  return runSerializedDbWrite(async () => {
+    const pool = getPool();
+    if (!pool) {
+      const restStatus = await saveViaSupabaseRest(store);
+      if (!restStatus.connected && restStatus.mode === "file-backed-tmp") {
+        const { invalidReason } = classifyDatabaseUrl(process.env.DATABASE_URL);
+        if (invalidReason) restStatus.error = invalidReason;
+      }
+      g.__ctDbStatus = restStatus;
+      return restStatus;
     }
-    g.__ctDbStatus = restStatus;
-    return restStatus;
-  }
 
-  const { mode } = classifyDatabaseUrl(process.env.DATABASE_URL);
-  const label = mode === "supabase-postgres" ? "Supabase PostgreSQL" : "PostgreSQL";
-  const client = await pool.connect().catch((err) => {
-    const status: DbStatus = {
-      mode,
-      connected: false,
-      provider_label: label,
-      error: redactDbError(err),
-    };
-    g.__ctDbStatus = status;
-    return null;
-  });
+    const { mode } = classifyDatabaseUrl(process.env.DATABASE_URL);
+    const label = mode === "supabase-postgres" ? "Supabase PostgreSQL" : "PostgreSQL";
+    await ensureSchema(pool).catch(() => {});
+    const client = await pool.connect().catch((err) => {
+      const status: DbStatus = {
+        mode,
+        connected: false,
+        provider_label: label,
+        error: redactDbError(err),
+      };
+      g.__ctDbStatus = status;
+      return null;
+    });
 
-  if (!client) return g.__ctDbStatus!;
+    if (!client) return g.__ctDbStatus!;
 
-  const syncAll = !opts.scopes || opts.scopes.length === 0;
-  const dirty = new Set<SyncScope>(opts.scopes ?? []);
+    const syncAll = !opts.scopes || opts.scopes.length === 0;
+    const dirty = new Set<SyncScope>(opts.scopes ?? []);
 
-  try {
-    await client.query("BEGIN");
-    const serialized = serializeStoreForDb(store);
-    await client.query(
-      `INSERT INTO ct_app_state (id, payload, updated_at)
-       VALUES ($1, $2::jsonb, NOW())
-       ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-      ["primary", JSON.stringify(serialized)]
-    );
-
-    // Sync only dirty relational tables (or all on cold seed) using bulk unnest upserts
-    if (syncAll || dirty.has("users")) await syncUsersTable(client, store.users);
-    if (syncAll || dirty.has("departments")) await syncDepartmentsTables(client, store.departments);
-    if (syncAll || dirty.has("incidents")) await syncIncidentsTable(client, store.incidents);
-    if (syncAll || dirty.has("routingRules")) await syncRoutingRulesTable(client, store.routingRules);
-    if (syncAll || dirty.has("assignments")) {
-      await syncAssignmentsAndResponsesTables(client, store.incidentAssignments, store.departmentResponses);
-    }
-    if (syncAll || dirty.has("integrations")) {
-      await syncIntegrationsAndLogsTables(client, store.notificationIntegrations, store.notificationLogs);
-    }
-    if (syncAll || dirty.has("agent")) {
-      await syncAgentAndEscalationTables(
-        client,
-        store.agentConfig,
-        store.escalationRules,
-        store.escalationLogs,
-        store.agentExecutionLogs
+    try {
+      await client.query("BEGIN");
+      const existingRes = await client.query<{ payload: SerializedStorePayload; version: string | number }>(
+        "SELECT payload, version FROM ct_app_state WHERE id = $1 FOR UPDATE",
+        ["primary"]
       );
-    }
-    if (syncAll || dirty.has("alerts")) await syncAlertsTable(client, store.alerts);
-    if (syncAll || dirty.has("notifications")) await syncNotificationsTable(client, store.notifications);
-    if (syncAll || dirty.has("audit")) await syncAuditLogsTable(client, store.auditLogs);
+      const remoteRow = existingRes.rows[0];
+      const remoteStore = remoteRow?.payload ? hydrateStoreFromDbPayload(remoteRow.payload) : null;
+      const remoteVersion = remoteRow ? Number(remoteRow.version) : 0;
 
-    await client.query("COMMIT");
-    const status: DbStatus = {
-      mode,
-      connected: true,
-      provider_label: label,
-      error: null,
-    };
-    g.__ctDbStatus = status;
-    return status;
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    const status: DbStatus = {
-      mode,
-      connected: false,
-      provider_label: label,
-      error: redactDbError(err),
-    };
-    g.__ctDbStatus = status;
-    return status;
-  } finally {
-    client.release();
-  }
+      if (
+        shouldAbortOverwriteEmptyFallback({
+          dbConfigured: true,
+          localFromDb: opts.localFromDb ?? true,
+          remoteExists: Boolean(remoteStore),
+          remoteHasUserData: remoteStore ? hasSubstantialUserData(remoteStore) : false,
+          allowInitialSeed: opts.allowInitialSeed,
+        })
+      ) {
+        await client.query("ROLLBACK").catch(() => {});
+        const status: DbStatus = {
+          mode,
+          connected: false,
+          provider_label: label,
+          error: "Blocked stale fallback write to protect existing Supabase records. Retry request.",
+          version: remoteVersion,
+        };
+        g.__ctDbStatus = status;
+        return status;
+      }
+
+      let storeToPersist = store;
+      if (remoteStore && opts.expectedVersion !== undefined && remoteVersion > opts.expectedVersion) {
+        const merged = mergeStoreStates(remoteStore, store, opts.scopes ?? []);
+        Object.assign(store, merged);
+        storeToPersist = store;
+      }
+
+      const serialized = serializeStoreForDb(storeToPersist);
+      const upsertRes = await client.query<{ version: string | number; updated_at: string }>(
+        `INSERT INTO ct_app_state (id, payload, version, updated_at)
+         VALUES ($1, $2::jsonb, 1, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+           payload = EXCLUDED.payload,
+           version = ct_app_state.version + 1,
+           updated_at = NOW()
+         RETURNING version, updated_at::text`,
+        ["primary", JSON.stringify(serialized)]
+      );
+
+      // Sync only dirty relational tables (or all on cold seed) using bulk unnest upserts
+      if (syncAll || dirty.has("users")) await syncUsersTable(client, storeToPersist.users);
+      if (syncAll || dirty.has("districts")) await syncDistrictsTable(client, storeToPersist.districts, storeToPersist.boundaries);
+      if (syncAll || dirty.has("datasets")) await syncDatasetsTable(client, storeToPersist.datasets);
+      if (syncAll || dirty.has("resources")) await syncResourcesTable(client, storeToPersist.resources);
+      if (syncAll || dirty.has("assessments")) await syncAssessmentsTable(client, storeToPersist.assessments);
+      if (syncAll || dirty.has("simulations")) await syncSimulationsTable(client, storeToPersist.simulations);
+      if (syncAll || dirty.has("aiLogs")) await syncAiLogsTable(client, storeToPersist.aiLogs);
+      if (syncAll || dirty.has("departments")) await syncDepartmentsTables(client, storeToPersist.departments);
+      if (syncAll || dirty.has("incidents")) await syncIncidentsTable(client, storeToPersist.incidents);
+      if (syncAll || dirty.has("routingRules")) await syncRoutingRulesTable(client, storeToPersist.routingRules);
+      if (syncAll || dirty.has("assignments")) {
+        await syncAssignmentsAndResponsesTables(client, storeToPersist.incidentAssignments, storeToPersist.departmentResponses);
+      }
+      if (syncAll || dirty.has("integrations")) {
+        await syncIntegrationsAndLogsTables(client, storeToPersist.notificationIntegrations, storeToPersist.notificationLogs);
+      }
+      if (syncAll || dirty.has("agent")) {
+        await syncAgentAndEscalationTables(
+          client,
+          storeToPersist.agentConfig,
+          storeToPersist.escalationRules,
+          storeToPersist.escalationLogs,
+          storeToPersist.agentExecutionLogs
+        );
+      }
+      if (syncAll || dirty.has("alerts")) await syncAlertsTable(client, storeToPersist.alerts);
+      if (syncAll || dirty.has("notifications")) await syncNotificationsTable(client, storeToPersist.notifications);
+      if (syncAll || dirty.has("audit")) await syncAuditLogsTable(client, storeToPersist.auditLogs);
+
+      await client.query("COMMIT");
+      const newVersion = Number(upsertRes.rows[0]?.version ?? remoteVersion + 1);
+      const updatedAt = upsertRes.rows[0]?.updated_at ?? new Date().toISOString();
+      const status: DbStatus = {
+        mode,
+        connected: true,
+        provider_label: label,
+        error: null,
+        version: newVersion,
+        updatedAt,
+      };
+      g.__ctDbStatus = status;
+      return status;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      const status: DbStatus = {
+        mode,
+        connected: false,
+        provider_label: label,
+        error: redactDbError(err),
+      };
+      g.__ctDbStatus = status;
+      return status;
+    } finally {
+      client.release();
+    }
+  });
 }
 
 type Queryable = { query: (sql: string, params?: unknown[]) => Promise<unknown> };
@@ -1313,6 +1631,177 @@ async function syncAuditLogsTable(client: Queryable, logs: Store["auditLogs"]) {
   );
 }
 
+async function syncDistrictsTable(client: Queryable, districts: Store["districts"], boundaries: Store["boundaries"]) {
+  const ids = districts.map((d) => d.id);
+  if (ids.length === 0) {
+    await client.query("DELETE FROM ct_districts");
+    return;
+  }
+  await client.query("DELETE FROM ct_districts WHERE NOT (id = ANY($1::int[]))", [ids]);
+  await client.query(
+    `INSERT INTO ct_districts (id, name, province, area_km2, population, data_source, verified, has_boundary, geometry)
+     SELECT * FROM unnest($1::int[], $2::text[], $3::text[], $4::float8[], $5::bigint[], $6::text[], $7::boolean[], $8::boolean[], $9::jsonb[])
+     ON CONFLICT (id) DO UPDATE SET
+       name = EXCLUDED.name,
+       area_km2 = EXCLUDED.area_km2,
+       population = EXCLUDED.population,
+       data_source = EXCLUDED.data_source,
+       verified = EXCLUDED.verified,
+       has_boundary = EXCLUDED.has_boundary,
+       geometry = EXCLUDED.geometry`,
+    [
+      ids,
+      districts.map((d) => d.name),
+      districts.map((d) => d.province),
+      districts.map((d) => d.area_km2),
+      districts.map((d) => d.population),
+      districts.map((d) => d.data_source),
+      districts.map((d) => d.verified),
+      districts.map((d) => d.has_boundary),
+      districts.map((d) => {
+        const b = boundaries.get(d.id);
+        return b ? JSON.stringify(b.geometry) : null;
+      }),
+    ]
+  );
+}
+
+async function syncDatasetsTable(client: Queryable, datasets: Store["datasets"]) {
+  const ids = datasets.map((d) => d.id);
+  if (ids.length === 0) {
+    await client.query("DELETE FROM ct_datasets");
+    return;
+  }
+  await client.query("DELETE FROM ct_datasets WHERE NOT (id = ANY($1::int[]))", [ids]);
+  await client.query(
+    `INSERT INTO ct_datasets (id, name, kind, source, description, verified, created_at)
+     SELECT * FROM unnest($1::int[], $2::text[], $3::text[], $4::text[], $5::text[], $6::boolean[], $7::timestamptz[])
+     ON CONFLICT (id) DO UPDATE SET
+       name = EXCLUDED.name,
+       kind = EXCLUDED.kind,
+       source = EXCLUDED.source,
+       description = EXCLUDED.description,
+       verified = EXCLUDED.verified`,
+    [
+      ids,
+      datasets.map((d) => d.name),
+      datasets.map((d) => d.kind),
+      datasets.map((d) => d.source),
+      datasets.map((d) => d.description),
+      datasets.map((d) => d.verified),
+      datasets.map((d) => d.created_at),
+    ]
+  );
+}
+
+async function syncResourcesTable(client: Queryable, resources: Store["resources"]) {
+  const ids = resources.map((r) => r.id);
+  if (ids.length === 0) {
+    await client.query("DELETE FROM ct_resources");
+    return;
+  }
+  await client.query("DELETE FROM ct_resources WHERE NOT (id = ANY($1::int[]))", [ids]);
+  await client.query(
+    `INSERT INTO ct_resources (id, name, type, district_id, latitude, longitude, phone, address, source, verified, capacity, availability_status)
+     SELECT * FROM unnest($1::int[], $2::text[], $3::text[], $4::int[], $5::float8[], $6::float8[], $7::text[], $8::text[], $9::text[], $10::boolean[], $11::int[], $12::text[])
+     ON CONFLICT (id) DO UPDATE SET
+       name = EXCLUDED.name,
+       type = EXCLUDED.type,
+       district_id = EXCLUDED.district_id,
+       latitude = EXCLUDED.latitude,
+       longitude = EXCLUDED.longitude,
+       phone = EXCLUDED.phone,
+       address = EXCLUDED.address,
+       source = EXCLUDED.source,
+       verified = EXCLUDED.verified,
+       capacity = EXCLUDED.capacity,
+       availability_status = EXCLUDED.availability_status`,
+    [
+      ids,
+      resources.map((r) => r.name),
+      resources.map((r) => r.type),
+      resources.map((r) => r.district_id),
+      resources.map((r) => r.latitude),
+      resources.map((r) => r.longitude),
+      resources.map((r) => r.phone),
+      resources.map((r) => r.address),
+      resources.map((r) => r.source),
+      resources.map((r) => r.verified),
+      resources.map((r) => r.capacity ?? null),
+      resources.map((r) => r.availability_status ?? null),
+    ]
+  );
+}
+
+async function syncAssessmentsTable(client: Queryable, assessments: Store["assessments"]) {
+  if (assessments.length === 0) return;
+  const recent = assessments.slice(0, 500);
+  await client.query(
+    `INSERT INTO ct_risk_assessments (id, district_id, user_id, inputs, result, score, category, created_at)
+     SELECT * FROM unnest($1::int[], $2::int[], $3::int[], $4::jsonb[], $5::jsonb[], $6::float8[], $7::text[], $8::timestamptz[])
+     ON CONFLICT (id) DO UPDATE SET
+       inputs = EXCLUDED.inputs,
+       result = EXCLUDED.result,
+       score = EXCLUDED.score,
+       category = EXCLUDED.category`,
+    [
+      recent.map((a) => a.id),
+      recent.map((a) => a.district_id),
+      recent.map((a) => a.user_id),
+      recent.map((a) => JSON.stringify(a.inputs ?? {})),
+      recent.map((a) => JSON.stringify(a.result ?? {})),
+      recent.map((a) => a.score),
+      recent.map((a) => a.category),
+      recent.map((a) => a.created_at),
+    ]
+  );
+}
+
+async function syncSimulationsTable(client: Queryable, simulations: Store["simulations"]) {
+  if (simulations.length === 0) return;
+  const recent = simulations.slice(0, 500);
+  await client.query(
+    `INSERT INTO ct_simulations (id, district_id, user_id, params, status, results, created_at)
+     SELECT * FROM unnest($1::int[], $2::int[], $3::int[], $4::jsonb[], $5::text[], $6::jsonb[], $7::timestamptz[])
+     ON CONFLICT (id) DO UPDATE SET
+       status = EXCLUDED.status,
+       results = EXCLUDED.results`,
+    [
+      recent.map((s) => s.id),
+      recent.map((s) => s.district_id),
+      recent.map((s) => s.user_id),
+      recent.map((s) => JSON.stringify(s.params ?? {})),
+      recent.map((s) => s.status),
+      recent.map((s) => (s.results ? JSON.stringify(s.results) : null)),
+      recent.map((s) => s.created_at),
+    ]
+  );
+}
+
+async function syncAiLogsTable(client: Queryable, aiLogs: Store["aiLogs"]) {
+  if (aiLogs.length === 0) return;
+  const recent = aiLogs.slice(0, 500);
+  await client.query(
+    `INSERT INTO ct_ai_logs (id, user_id, language, provider, model, district_id, status, latency_ms, prompt_chars, reply_chars, error_message, created_at)
+     SELECT * FROM unnest($1::int[], $2::int[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::int[], $10::int[], $11::text[], $12::timestamptz[])
+     ON CONFLICT (id) DO NOTHING`,
+    [
+      recent.map((l) => l.id),
+      recent.map((l) => l.user_id),
+      recent.map((l) => l.language),
+      recent.map((l) => l.provider),
+      recent.map((l) => l.model),
+      recent.map((l) => l.district_id),
+      recent.map((l) => l.status),
+      recent.map((l) => l.latency_ms),
+      recent.map((l) => l.prompt_chars),
+      recent.map((l) => l.reply_chars),
+      recent.map((l) => l.error_message),
+      recent.map((l) => l.created_at),
+    ]
+  );
+}
+
 async function loadViaSupabaseRest(): Promise<{ store: Store | null; status: DbStatus }> {
   const supaUrl = validateHttpsExternalUrl(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL);
   const supaKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
@@ -1328,7 +1817,7 @@ async function loadViaSupabaseRest(): Promise<{ store: Store | null; status: DbS
     };
   }
   try {
-    const endpoint = new URL("/rest/v1/ct_app_state?id=eq.primary&select=payload", supaUrl);
+    const endpoint = new URL("/rest/v1/ct_app_state?id=eq.primary&select=payload,updated_at", supaUrl);
     const res = await fetch(endpoint.toString(), {
       headers: {
         apikey: supaKey,
@@ -1350,7 +1839,7 @@ async function loadViaSupabaseRest(): Promise<{ store: Store | null; status: DbS
         },
       };
     }
-    const rows = (await res.json()) as { payload?: SerializedStorePayload }[];
+    const rows = (await res.json()) as { payload?: SerializedStorePayload; updated_at?: string }[];
     const loaded = rows[0]?.payload ? hydrateStoreFromDbPayload(rows[0].payload) : null;
     return {
       store: loaded,
@@ -1359,6 +1848,7 @@ async function loadViaSupabaseRest(): Promise<{ store: Store | null; status: DbS
         connected: true,
         provider_label: "Supabase REST API",
         error: null,
+        updatedAt: rows[0]?.updated_at ?? null,
       },
     };
   } catch (err) {

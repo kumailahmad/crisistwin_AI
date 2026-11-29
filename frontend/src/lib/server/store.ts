@@ -3,7 +3,15 @@ import fs from "fs";
 import path from "path";
 import { encodeMediaBufferCached } from "../utils/perf";
 import { hashPassword } from "./auth";
-import { getDbStatus, initAndLoadPostgresStore, saveStoreToDatabase, type SyncScope } from "./supabaseDb";
+import {
+  fetchRemoteAppStateVersion,
+  getDbStatus,
+  initAndLoadPostgresStore,
+  isDatabaseConfigured,
+  saveStoreToDatabase,
+  type DbStatus,
+  type SyncScope,
+} from "./supabaseDb";
 import type {
   AgentConfiguration,
   AgentExecutionLog,
@@ -499,7 +507,41 @@ function createInitialStore(seededFromDb?: Store | null): Store {
   return store;
 }
 
-const g = globalThis as unknown as { __ctStore?: Store; __ctStoreInitPromise?: Promise<Store> };
+interface StoreSyncMeta {
+  fromDb: boolean;
+  dbVersion: number;
+  updatedAt: string | null;
+  lastCheckAt: number;
+}
+
+const storeSyncMeta = new WeakMap<Store, StoreSyncMeta>();
+
+function getStoreSyncMeta(store: Store): StoreSyncMeta {
+  return (
+    storeSyncMeta.get(store) ?? {
+      fromDb: false,
+      dbVersion: 0,
+      updatedAt: null,
+      lastCheckAt: 0,
+    }
+  );
+}
+
+function setStoreSyncMeta(store: Store, meta: StoreSyncMeta): void {
+  storeSyncMeta.set(store, meta);
+}
+
+const g = globalThis as unknown as {
+  __ctStore?: Store;
+  __ctStoreInitPromise?: Promise<Store>;
+  __ctSyncCheckPromise?: Promise<Store>;
+};
+
+export function invalidateStoreCache(): void {
+  delete g.__ctStore;
+  delete g.__ctStoreInitPromise;
+  delete g.__ctSyncCheckPromise;
+}
 
 export function getStore(): Store {
   if (!g.__ctStore) {
@@ -508,27 +550,123 @@ export function getStore(): Store {
   return g.__ctStore;
 }
 
-export async function getStoreAsync(): Promise<Store> {
-  if (g.__ctStore) return g.__ctStore;
-  if (!g.__ctStoreInitPromise) {
-    g.__ctStoreInitPromise = (async () => {
-      const { store: dbStore, status } = await initAndLoadPostgresStore();
-      const s = createInitialStore(dbStore);
-      s.settings.persistence_mode = status.connected ? status.mode : "file-backed-tmp";
-      if (status.connected && !dbStore) {
-        // Seed initial Balochistan districts & env admin into newly created database tables
-        await saveStoreToDatabase(s);
-      }
-      g.__ctStore = s;
-      return s;
-    })();
+async function refreshStoreIfRemoteChanged(current: Store): Promise<Store> {
+  const remote = await fetchRemoteAppStateVersion();
+  const meta = getStoreSyncMeta(current);
+  const now = Date.now();
+  if (!remote.connected) {
+    setStoreSyncMeta(current, { ...meta, lastCheckAt: now });
+    return current;
   }
-  return g.__ctStoreInitPromise;
+
+  const versionMismatch =
+    !meta.fromDb ||
+    (remote.version !== null && remote.version !== meta.dbVersion) ||
+    (remote.version === null && remote.updatedAt !== null && remote.updatedAt !== meta.updatedAt);
+
+  if (!versionMismatch) {
+    setStoreSyncMeta(current, { ...meta, lastCheckAt: now });
+    return current;
+  }
+
+  const fresh = await initAndLoadPostgresStore();
+  if (fresh.status.connected && fresh.store) {
+    const hydrated = createInitialStore(fresh.store);
+    hydrated.settings.persistence_mode = fresh.status.mode;
+    setStoreSyncMeta(hydrated, {
+      fromDb: true,
+      dbVersion: fresh.version,
+      updatedAt: fresh.updatedAt,
+      lastCheckAt: Date.now(),
+    });
+    g.__ctStore = hydrated;
+    return hydrated;
+  }
+  return current;
 }
 
-export async function saveStoreAsync(store: Store, opts: { scopes?: SyncScope[] } = {}): Promise<void> {
-  const [, status] = await Promise.all([saveStoreFileAsync(store), saveStoreToDatabase(store, opts)]);
+export async function getStoreAsync(opts: { forWrite?: boolean; forceRefresh?: boolean } = {}): Promise<Store> {
+  if (!g.__ctStore) {
+    if (!g.__ctStoreInitPromise) {
+      g.__ctStoreInitPromise = (async () => {
+        const { store: dbStore, status, version, updatedAt } = await initAndLoadPostgresStore();
+        const dbConfigured = isDatabaseConfigured();
+        if (dbConfigured && !status.connected) {
+          // Do not permanently cache an unreachable fallback store; retry DB on future requests
+          delete g.__ctStoreInitPromise;
+        }
+        const s = createInitialStore(dbStore);
+        s.settings.persistence_mode = status.connected ? status.mode : "file-backed-tmp";
+        if (status.connected && !dbStore) {
+          // Brand-new empty Supabase DB: seed initial Balochistan districts & env admin safely
+          const seedStatus = await saveStoreToDatabase(s, { allowInitialSeed: true });
+          setStoreSyncMeta(s, {
+            fromDb: seedStatus.connected,
+            dbVersion: seedStatus.version ?? 1,
+            updatedAt: seedStatus.updatedAt ?? null,
+            lastCheckAt: Date.now(),
+          });
+        } else {
+          setStoreSyncMeta(s, {
+            fromDb: status.connected && Boolean(dbStore),
+            dbVersion: version,
+            updatedAt,
+            lastCheckAt: Date.now(),
+          });
+        }
+        g.__ctStore = s;
+        return s;
+      })();
+    }
+    return g.__ctStoreInitPromise;
+  }
+
+  const current = g.__ctStore;
+  if (!isDatabaseConfigured()) return current;
+
+  const meta = getStoreSyncMeta(current);
+  const needsCheck =
+    opts.forWrite ||
+    opts.forceRefresh ||
+    !meta.fromDb ||
+    Date.now() - meta.lastCheckAt > 2000;
+
+  if (!needsCheck) return current;
+
+  if (!g.__ctSyncCheckPromise) {
+    g.__ctSyncCheckPromise = refreshStoreIfRemoteChanged(current).finally(() => {
+      delete g.__ctSyncCheckPromise;
+    });
+  }
+  return g.__ctSyncCheckPromise;
+}
+
+export async function saveStoreAsync(
+  store: Store,
+  opts: { scopes?: SyncScope[]; allowInitialSeed?: boolean } = {}
+): Promise<DbStatus> {
+  const meta = getStoreSyncMeta(store);
+  const [, status] = await Promise.all([
+    saveStoreFileAsync(store),
+    saveStoreToDatabase(store, {
+      scopes: opts.scopes,
+      expectedVersion: meta.dbVersion,
+      localFromDb: meta.fromDb,
+      allowInitialSeed: opts.allowInitialSeed,
+    }),
+  ]);
   store.settings.persistence_mode = status.connected ? status.mode : "file-backed-tmp";
+  if (status.connected) {
+    setStoreSyncMeta(store, {
+      fromDb: true,
+      dbVersion: status.version ?? meta.dbVersion + 1,
+      updatedAt: status.updatedAt ?? meta.updatedAt,
+      lastCheckAt: Date.now(),
+    });
+  } else if (isDatabaseConfigured()) {
+    setStoreSyncMeta(store, { ...meta, lastCheckAt: 0 });
+  }
+  return status;
 }
 
 export async function getPublicAlertsCached(): Promise<(AlertItem & { district_names?: string[] })[]> {

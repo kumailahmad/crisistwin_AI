@@ -16,7 +16,8 @@ import { geometryBBox, inBalochistan, kmBetween, pointInGeometry, validatePolygo
 import { boundAiPrompt, MAX_AI_PROMPT_CHARS } from "../server/ai";
 import { cachedPublicJson, invalidateCache, noStoreJson } from "../server/responseCache";
 import { recoverStalePendingIncidents } from "../server/routingAgent";
-import { getStore } from "../server/store";
+import { getStore, type Store } from "../server/store";
+import { hasSubstantialUserData, mergeStoreStates, shouldAbortOverwriteEmptyFallback } from "../server/storeMerge";
 import { NextRequest } from "next/server";
 import {
   classifyDatabaseUrl,
@@ -576,6 +577,105 @@ test("perf utilities cache Buffer base64 encoding, build O(1) lookups, and pagin
   const page2 = slicePage([1, 2, 3, 4, 5], 10);
   assert.deepEqual(page2, { visible: [1, 2, 3, 4, 5], remaining: 0, hasMore: false });
 });
+
+test("shouldAbortOverwriteEmptyFallback blocks uninitialized fallback from wiping populated remote DB", () => {
+  assert.equal(
+    shouldAbortOverwriteEmptyFallback({
+      dbConfigured: true,
+      localFromDb: false,
+      remoteExists: true,
+      remoteHasUserData: true,
+    }),
+    true
+  );
+  // Allowed when local actually came from DB or during explicit initial seed of empty DB
+  assert.equal(
+    shouldAbortOverwriteEmptyFallback({
+      dbConfigured: true,
+      localFromDb: true,
+      remoteExists: true,
+      remoteHasUserData: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldAbortOverwriteEmptyFallback({
+      dbConfigured: true,
+      localFromDb: false,
+      remoteExists: false,
+      remoteHasUserData: false,
+      allowInitialSeed: true,
+    }),
+    false
+  );
+});
+
+test("mergeStoreStates preserves concurrent records across serverless instances by scope", () => {
+  const base = getStore();
+  const cloneBase = (): Store => ({
+    ...base,
+    boundaries: new Map(base.boundaries),
+    nextId: { ...base.nextId },
+  });
+
+  const remote = cloneBase();
+  remote.assessments = [
+    {
+      id: 10,
+      district_id: 1,
+      user_id: 2,
+      inputs: { rainfall_mm_24h: 120 },
+      result: assess({ rainfall_mm_24h: 120, flood_history_index: 0.6, exposure_index: 0.6 }),
+      score: 65,
+      category: "High",
+      created_at: "2026-11-29T00:00:00Z",
+    },
+  ];
+  remote.simulations = [
+    {
+      id: 20,
+      district_id: 1,
+      user_id: 2,
+      params: { rainfall_intensity_mm_h: 30, duration_h: 12 },
+      status: "completed",
+      results: undefined,
+      created_at: "2026-11-29T00:00:00Z",
+    },
+  ];
+  remote.nextId.assessment = 11;
+  remote.nextId.simulation = 21;
+
+  // Stale instance saves a new risk assessment (#11) while unaware of simulation #20 created elsewhere
+  const local = cloneBase();
+  local.assessments = [
+    {
+      id: 11,
+      district_id: 2,
+      user_id: 3,
+      inputs: { rainfall_mm_24h: 90 },
+      result: assess({ rainfall_mm_24h: 90, flood_history_index: 0.4, exposure_index: 0.5 }),
+      score: 52,
+      category: "Moderate",
+      created_at: "2026-11-29T01:00:00Z",
+    },
+  ];
+  local.simulations = [];
+  local.nextId.assessment = 12;
+
+  const merged = mergeStoreStates(remote, local, ["assessments", "audit"]);
+  assert.deepEqual(
+    merged.assessments.map((a) => a.id),
+    [11, 10]
+  );
+  assert.deepEqual(
+    merged.simulations.map((s) => s.id),
+    [20]
+  );
+  assert.equal(merged.nextId.assessment, 12);
+  assert.equal(merged.nextId.simulation, 21);
+  assert.equal(hasSubstantialUserData(merged), true);
+});
+
 
 
 

@@ -75,7 +75,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         typeof document !== "undefined" &&
         document.cookie.split(";").some((c) => c.trim().startsWith("ct_logged_in=1"));
       const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
-      const onProtectedOrAuthRoute = /^\/(admin|department|profile|notifications|login|staff-access)/.test(pathname);
+      const onProtectedOrAuthRoute = /^\/(admin|department|profile|notifications|login|staff-access|risk|simulations|reports)/.test(pathname);
 
       if (!hasToken && !hasCookieHint && !onProtectedOrAuthRoute) {
         setLoading(false);

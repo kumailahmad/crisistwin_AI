@@ -1,10 +1,12 @@
 {
   "/api/v1/[...path]/route": "app/api/v1/[...path]/route.js",
   "/page": "app/page.js",
+  "/offline/page": "app/offline/page.js",
   "/(app)/alerts/page": "app/(app)/alerts/page.js",
   "/(app)/report/page": "app/(app)/report/page.js",
-  "/(app)/about/page": "app/(app)/about/page.js",
   "/(app)/map/page": "app/(app)/map/page.js",
   "/(app)/resources/page": "app/(app)/resources/page.js",
-  "/(app)/assistant/page": "app/(app)/assistant/page.js"
+  "/(app)/assistant/page": "app/(app)/assistant/page.js",
+  "/(app)/risk/page": "app/(app)/risk/page.js",
+  "/(app)/simulations/page": "app/(app)/simulations/page.js"
 }

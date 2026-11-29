@@ -3,6 +3,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { assess as runRiskAssess } from "@/lib/demo/riskEngine";
 import { AIFailure, AIUnavailable, callAi, resolveProvider, streamAi } from "@/lib/server/ai";
 import {
+  LOGGED_IN_HINT_COOKIE,
   SESSION_COOKIE,
   aiRateOk,
   createAccessToken,
@@ -16,6 +17,7 @@ import {
   loginBlocked,
   loginFailed,
   loginOk,
+  loggedInHintCookieConfig,
   sessionCookieConfig,
   trackRateOk,
   verifyMutationOrigin,
@@ -29,6 +31,7 @@ import {
   addAudit,
   getContacts,
   getStoreAsync,
+  invalidateStoreCache,
   newIncidentCode,
   notifyAdmins,
   notifyPublishedAlert,
@@ -41,7 +44,7 @@ import {
 } from "@/lib/server/store";
 import { handleDepartmentRoutes } from "@/lib/server/departmentApi";
 import { recoverStalePendingIncidents, runIncidentIntelligencePipeline } from "@/lib/server/routingAgent";
-import { getDbStatus, sendAdminAccountAlert, type SyncScope } from "@/lib/server/supabaseDb";
+import { getDbStatus, isDatabaseConfigured, sendAdminAccountAlert, type SyncScope } from "@/lib/server/supabaseDb";
 import { buildCsv, computeAnalytics } from "@/lib/utils/analytics";
 import { buildDistrictNameMap } from "@/lib/utils/perf";
 import type {
@@ -138,17 +141,35 @@ function scopesForRoute(route: string): SyncScope[] {
   if (route === "auth/logout") return [];
   if (route === "auth/login" || route === "auth/request-password-reset") return ["audit"];
   if (route === "users/me" || route === "users/me/password") return ["users", "audit"];
-  if (route === "admin/ai/config" || route === "admin/settings") return ["agent", "audit"];
-  const seg = route.split("/")[0] || "";
+  if (route === "admin/ai/config") return ["agent", "settings", "audit"];
+  if (route === "admin/settings") return ["settings", "audit"];
+  if (route === "assistant/chat") return ["aiLogs"];
+  const segs = route.split("/");
+  const seg = segs[0] || "";
+  if (seg === "risk") return ["assessments", "audit"];
+  if (seg === "simulations") return ["simulations", "audit"];
+  if (seg === "resources") return ["resources", "audit"];
+  if (seg === "datasets") return ["datasets", "audit"];
+  if (seg === "districts") return ["districts", "audit"];
   if (seg === "alerts") return ["alerts", "notifications", "audit"];
   if (seg === "incidents") return ["incidents", "notifications", "audit"];
   if (seg === "notifications") return ["notifications"];
   if (seg === "auth" || seg === "users") return ["users", "notifications", "audit"];
-  if (seg === "department-manager" || seg === "department-portal") {
+  if (seg === "department-manager") {
+    const sub = segs[1] || "";
+    if (sub === "departments") return ["departments", "audit"];
+    if (sub === "rules") return ["routingRules", "audit"];
+    if (sub === "integrations" || sub === "notifications" || sub === "delivery-logs") return ["integrations", "audit"];
+    if (sub === "agent-config") return ["agent", "audit"];
+    if (sub === "escalations") return ["agent", "assignments", "incidents", "notifications", "integrations", "audit"];
+    if (sub === "assignments") return ["assignments", "incidents", "audit"];
     return ["departments", "routingRules", "assignments", "integrations", "agent", "incidents", "notifications", "audit"];
   }
+  if (seg === "department-portal") {
+    return ["assignments", "incidents", "notifications", "audit"];
+  }
   if (seg === "admin") return ["users", "agent", "audit"];
-  return [];
+  return ["audit"];
 }
 
 function userOut(u: StoredUser, store?: Store) {
@@ -194,8 +215,8 @@ function getUser(req: NextRequest, store: Store): StoredUser | NextResponse {
   let user = store.users.find((u) => u.id === claims.sub || (claims.email ? u.email === claims.email : false));
   if (user && !user.is_active) return err(401, "Inactive or unknown user");
   if (!user) {
-    if (!claims.email) return err(401, "Inactive or unknown user");
-    // Re-hydrate active user from cryptographically verified JWT claims when scaling across Cloud Run instances
+    if (!claims.email || isDatabaseConfigured()) return err(401, "Inactive or unknown user");
+    // Fallback ephemeral mode only: re-hydrate active user across stateless containers
     const nextId = Math.max(store.nextId.user, claims.sub + 1);
     store.nextId.user = nextId;
     user = {
@@ -370,6 +391,15 @@ function setSessionCookie(res: NextResponse, req: NextRequest, token: string): N
     maxAge: cfg.maxAge,
     ...(cfg.partitioned ? { partitioned: true } : {}),
   });
+  const hint = loggedInHintCookieConfig(req);
+  res.cookies.set(hint.name, "1", {
+    httpOnly: hint.httpOnly,
+    secure: hint.secure,
+    sameSite: hint.sameSite,
+    path: hint.path,
+    maxAge: hint.maxAge,
+    ...(hint.partitioned ? { partitioned: true } : {}),
+  });
   return res;
 }
 
@@ -383,10 +413,22 @@ function clearSessionCookie(res: NextResponse, req: NextRequest): NextResponse {
     maxAge: 0,
     ...(cfg.partitioned ? { partitioned: true } : {}),
   });
+  const hint = loggedInHintCookieConfig(req, true);
+  res.cookies.set(hint.name, "", {
+    httpOnly: hint.httpOnly,
+    secure: hint.secure,
+    sameSite: hint.sameSite,
+    path: hint.path,
+    maxAge: 0,
+    ...(hint.partitioned ? { partitioned: true } : {}),
+  });
   return res;
 }
 
-async function handleInner(req: NextRequest, context: { params: Promise<{ path: string[] }> }): Promise<NextResponse | { res: NextResponse; storeDurMs: number }> {
+async function handleInner(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+): Promise<NextResponse | { res: NextResponse; storeDurMs: number; store?: Store }> {
   const { path: segs } = await context.params;
   const method = req.method.toUpperCase();
   const route = segs.join("/");
@@ -396,12 +438,18 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
     const auth = req.headers.get("authorization") ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : req.cookies.get(SESSION_COOKIE)?.value ?? "";
     if (!token || !decodeAccessToken(token)) {
-      return { res: noStoreJson({ authenticated: false, user: null }), storeDurMs: 0 };
+      const res = noStoreJson({ authenticated: false, user: null });
+      if (req.cookies.get(LOGGED_IN_HINT_COOKIE)?.value) {
+        clearSessionCookie(res, req);
+      }
+      return { res, storeDurMs: 0 };
     }
   }
 
+  const isWriteRequest = !["GET", "HEAD", "OPTIONS"].includes(method);
+  const hasAuthCreds = Boolean(req.headers.get("authorization") || req.cookies.get(SESSION_COOKIE)?.value);
   const tStore = performance.now();
-  const store = await getStoreAsync();
+  const store = await getStoreAsync({ forWrite: isWriteRequest || hasAuthCreds });
   const storeDurMs = performance.now() - tStore;
 
   const deptHandled = await handleDepartmentRoutes({
@@ -412,7 +460,7 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
     requireAdmin: () => requireAdmin(req, store),
     requireUser: () => getUser(req, store),
   });
-  if (deptHandled) return { res: deptHandled, storeDurMs };
+  if (deptHandled) return { res: deptHandled, storeDurMs, store };
 
   // ---- HEALTH & OPENAPI ----
   if (method === "GET" && route === "health") {
@@ -620,7 +668,21 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
 
   if (route === "auth/session" && method === "GET") {
     const u = getOptionalUser(req, store);
-    return NextResponse.json({ authenticated: Boolean(u), user: u ? userOut(u) : null });
+    const res = noStoreJson({ authenticated: Boolean(u), user: u ? userOut(u, store) : null });
+    if (u && req.cookies.get(SESSION_COOKIE)?.value && req.cookies.get(LOGGED_IN_HINT_COOKIE)?.value !== "1") {
+      const hint = loggedInHintCookieConfig(req);
+      res.cookies.set(hint.name, "1", {
+        httpOnly: hint.httpOnly,
+        secure: hint.secure,
+        sameSite: hint.sameSite,
+        path: hint.path,
+        maxAge: hint.maxAge,
+        ...(hint.partitioned ? { partitioned: true } : {}),
+      });
+    } else if (!u && req.cookies.get(LOGGED_IN_HINT_COOKIE)?.value) {
+      clearSessionCookie(res, req);
+    }
+    return { res, storeDurMs, store };
   }
 
   if (route === "auth/me" && method === "GET") {
@@ -1755,8 +1817,13 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
         body: `${inc.type.replace(/_/g, " ")}${districtName ? ` in ${districtName}` : ""} · ${inc.description.slice(0, 120)}`,
         link: "/admin/departments?tab=monitoring",
       });
-      // Durable synchronous save before returning Reference ID; then reliable Next after() async pipeline
-      await saveStoreAsync(store, { scopes: ["incidents", "notifications", "audit"] });
+      // Durable synchronous save before returning Reference ID; reject if DB write fails so ID is never phantom
+      const dbStatus = await saveStoreAsync(store, { scopes: ["incidents", "notifications", "audit"] });
+      if (isDatabaseConfigured() && !dbStatus.connected) {
+        store.incidents.shift();
+        invalidateStoreCache();
+        return err(503, dbStatus.error || "Unable to save report to the database right now. Please try again.");
+      }
       scheduleBackground(async () => {
         await sendAdminAccountAlert({
           eventType: "incident_submitted",
@@ -2070,6 +2137,7 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
               controller.enqueue(enc.encode(`data: ${JSON.stringify({ error: "The AI provider could not answer right now. Please try again." })}\n\n`));
             } finally {
               controller.close();
+              await saveStoreAsync(store, { scopes: ["aiLogs"] }).catch(() => {});
             }
           },
         });
@@ -2098,6 +2166,9 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
           created_at: new Date().toISOString(),
         });
         if (store.aiLogs.length > 500) store.aiLogs.length = 500;
+        scheduleBackground(async () => {
+          await saveStoreAsync(store, { scopes: ["aiLogs"] });
+        });
         if (e instanceof AIUnavailable) return err(503, msg);
         if (e instanceof AIFailure) return err(502, "The AI provider could not answer right now. Please try again.");
         return err(500, "Internal server error");
@@ -2121,6 +2192,9 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
         created_at: new Date().toISOString(),
       });
       if (store.aiLogs.length > 500) store.aiLogs.length = 500;
+      scheduleBackground(async () => {
+        await saveStoreAsync(store, { scopes: ["aiLogs"] });
+      });
       return noStoreJson({
         reply,
         language,
@@ -2144,6 +2218,9 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
         created_at: new Date().toISOString(),
       });
       if (store.aiLogs.length > 500) store.aiLogs.length = 500;
+      scheduleBackground(async () => {
+        await saveStoreAsync(store, { scopes: ["aiLogs"] });
+      });
       if (e instanceof AIUnavailable) return err(503, msg);
       if (e instanceof AIFailure) return err(502, "The AI provider could not answer right now. Please try again.");
       return err(500, "Internal server error");
@@ -2557,10 +2634,11 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   const out = await handleInner(req, context);
   const res = out instanceof NextResponse ? out : out.res;
   const storeDurMs = out instanceof NextResponse ? 0 : out.storeDurMs;
+  const storeRef = out instanceof NextResponse ? undefined : out.store;
 
   const m = req.method.toUpperCase();
   let dbSaveDurMs = 0;
-  // Read-only / incident POST & streaming chat avoid redundant full-store DB writes on every request
+  // Read-only / incident POST & streaming chat handle persistence explicitly
   const skipPostSave =
     (m === "POST" &&
       (route === "auth/logout" ||
@@ -2571,8 +2649,22 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     res.headers.get("content-type")?.includes("text/event-stream");
   if (!skipPostSave && m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && res.status < 400) {
     const tDb = performance.now();
-    await saveStoreAsync(await getStoreAsync(), { scopes: scopesForRoute(route) });
+    const targetStore = storeRef ?? (await getStoreAsync({ forWrite: true }));
+    const dbStatus = await saveStoreAsync(targetStore, { scopes: scopesForRoute(route) });
     dbSaveDurMs = performance.now() - tDb;
+    const allowBestEffort = route === "auth/login" || route === "auth/request-password-reset";
+    if (isDatabaseConfigured() && !dbStatus.connected && !allowBestEffort) {
+      invalidateStoreCache();
+      return noStoreJson(
+        { detail: dbStatus.error || "Database save failed. Please try again." },
+        {
+          status: 503,
+          headers: {
+            "Server-Timing": `total;dur=${(performance.now() - tStart).toFixed(1)}, db;dur=${dbSaveDurMs.toFixed(1)}`,
+          },
+        }
+      );
+    }
   }
 
   if (!res.headers.has("Cache-Control")) {

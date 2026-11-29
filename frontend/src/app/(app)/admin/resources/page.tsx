@@ -7,6 +7,9 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, Inpu
 import { useAsync } from "@/lib/hooks";
 import { districts, resources } from "@/lib/services";
 import type { AvailabilityStatus, Resource, ResourceInput, ResourceType } from "@/lib/types";
+import { slicePage } from "@/lib/utils/perf";
+
+const RESOURCE_PAGE_SIZE = 25;
 
 const AVAIL_TONE: Record<AvailabilityStatus, "green" | "amber" | "orange" | "red"> = {
   available: "green",
@@ -24,8 +27,10 @@ export default function AdminResources() {
   const [del, setDel] = useState<Resource | null>(null);
   const [s, setS] = useState("");
   const [t, setT] = useState("");
+  const [visibleCount, setVisibleCount] = useState(RESOURCE_PAGE_SIZE);
   const dn = new Map((ds.data ?? []).map((d) => [d.id, d.name]));
   const list = useMemo(() => (q.data ?? []).filter((r) => (!t || r.type === t) && r.name.toLowerCase().includes(s.toLowerCase())), [q.data, s, t]);
+  const pagedList = slicePage(list, visibleCount);
   if (q.error) return <ErrorState message={q.error} onRetry={q.reload} />;
 
   return (
@@ -80,7 +85,7 @@ export default function AdminResources() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line/60">
-                {list.map((r) => (
+                {pagedList.visible.map((r) => (
                   <tr key={r.id} className="text-slate-300 hover:bg-ink-800/50">
                     <td className="px-5 py-3 font-medium text-white">
                       {r.name}
@@ -116,6 +121,13 @@ export default function AdminResources() {
                 ))}
               </tbody>
             </table>
+            {pagedList.hasMore && (
+              <div className="border-t border-line/60 p-3 text-center">
+                <Button variant="ghost" size="sm" onClick={() => setVisibleCount((c) => c + RESOURCE_PAGE_SIZE)}>
+                  Show more ({pagedList.remaining} remaining)
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>

@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { CloudRain, Download, GitCompare } from "lucide-react";
 import { DistrictSelect } from "@/components/DistrictSelect";
 import { MapView } from "@/components/map/MapView";
@@ -11,14 +12,21 @@ import { fmtDate, useAsync } from "@/lib/hooks";
 import { districts, simulations } from "@/lib/services";
 import type { Simulation } from "@/lib/types";
 import { compareSimulations } from "@/lib/utils/analytics";
+import { slicePage } from "@/lib/utils/perf";
 
 const TERRAIN = FACTORS.filter((f) => f.key !== "rainfall_mm_24h");
+const HISTORY_PAGE_SIZE = 20;
 
 export default function SimulationsPage() {
   const toast = useToast();
-  const { demo } = useAuth();
+  const { user, loading: authLoading, demo } = useAuth();
   const ds = useAsync(() => districts.list(), [], "districts");
-  const hist = useAsync(() => simulations.list(), [], "sims");
+  const hist = useAsync(
+    () => simulations.list(),
+    [user?.id ?? 0],
+    user ? `sims-${user.id}` : undefined,
+    { enabled: !authLoading && Boolean(user) }
+  );
   const [district, setDistrict] = useState<number | "">("");
   const [intensity, setIntensity] = useState("25");
   const [duration, setDuration] = useState("12");
@@ -28,6 +36,7 @@ export default function SimulationsPage() {
   const [cmpLeft, setCmpLeft] = useState<string>("");
   const [cmpRight, setCmpRight] = useState<string>("");
   const [loadedMap, setLoadedMap] = useState<Record<number, Simulation>>({});
+  const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
   const names = new Map((ds.data ?? []).map((d) => [d.id, d.name]));
 
   const iErr = !(Number(intensity) > 0 && Number(intensity) <= 300) ? "Between 0 and 300 mm/h" : undefined;
@@ -35,7 +44,7 @@ export default function SimulationsPage() {
   const invalid = Boolean(iErr || dErr) || TERRAIN.some((x) => validateFactor(x, f[x.key].value));
 
   async function run() {
-    if (district === "" || invalid) return;
+    if (district === "" || invalid || !user) return;
     setBusy(true);
     try {
       const { values, status } = toPayload(f);
@@ -51,6 +60,7 @@ export default function SimulationsPage() {
       });
       setCur(s);
       setLoadedMap((m) => ({ ...m, [s.id]: s }));
+      hist.setData((prev) => [s, ...(prev ?? []).filter((x) => x.id !== s.id)]);
       hist.reload();
       toast(s.status === "completed" ? "ok" : "err", s.status === "completed" ? "Scenario completed" : "Scenario failed");
     } catch (e) {
@@ -141,8 +151,16 @@ export default function SimulationsPage() {
           )
         }
       />
-      <div className="mb-5">
+      <div className="mb-5 space-y-3">
         <Notice>Hypothetical scenario tool. Outputs must not be used for evacuation or operational decisions.</Notice>
+        {!authLoading && !user && (
+          <Notice tone="amber">
+            Sign in required to run and store scenario simulations in the database.{" "}
+            <Link href="/login" className="font-semibold underline hover:text-white">
+              Sign in
+            </Link>
+          </Notice>
+        )}
       </div>
       <div className="grid gap-6 xl:grid-cols-[420px_1fr]">
         <Card className="h-fit">
@@ -165,7 +183,7 @@ export default function SimulationsPage() {
               <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Terrain &amp; context (optional)</p>
               <FactorInputs defs={TERRAIN} state={f} onChange={setF} />
             </div>
-            <Button onClick={run} loading={busy} disabled={district === "" || invalid} className="w-full">
+            <Button onClick={run} loading={busy} disabled={!user || district === "" || invalid} className="w-full">
               <CloudRain className="h-4 w-4" />
               Run simulation
             </Button>
@@ -311,48 +329,66 @@ export default function SimulationsPage() {
           )}
 
           <Card>
-            <CardHeader title="Scenario history" />
-            {hist.loading ? (
+            <CardHeader title="Scenario history" subtitle={hist.data?.length ? `${hist.data.length} saved scenario${hist.data.length === 1 ? "" : "s"}` : undefined} />
+            {authLoading || hist.loading ? (
               <Skeleton className="m-5 h-20" />
+            ) : !user ? (
+              <EmptyState title="Sign in to view scenario history" text="Your simulations are stored to your account in the database." />
+            ) : hist.error ? (
+              <div className="p-5">
+                <ErrorState message={hist.error} onRetry={hist.reload} />
+              </div>
             ) : !hist.data?.length ? (
               <EmptyState title="No scenarios yet" />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-5 py-2">#</th>
-                      <th>District</th>
-                      <th>Status</th>
-                      <th>Created</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line/60">
-                    {hist.data.slice(0, 20).map((s) => (
-                      <tr key={s.id} className="text-slate-300">
-                        <td className="px-5 py-2.5 text-white">{s.id}</td>
-                        <td>{names.get(s.district_id)}</td>
-                        <td>
-                          <Badge tone={s.status === "completed" ? "green" : "red"}>{s.status}</Badge>
-                        </td>
-                        <td className="text-xs text-slate-500">{fmtDate(s.created_at)}</td>
-                        <td className="space-x-3 pr-5 text-right">
-                          <button className="text-xs text-cyan-300 hover:underline" onClick={() => open(s)}>
-                            Open
-                          </button>
-                          {!demo && s.status === "completed" && (
-                            <button className="inline-flex items-center gap-1 text-xs text-cyan-300 hover:underline" onClick={() => pdf(s.id)}>
-                              <Download className="h-3 w-3" />
-                              PDF
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              (() => {
+                const pagedSims = slicePage(hist.data, visibleCount);
+                return (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-5 py-2">#</th>
+                          <th>District</th>
+                          <th>Status</th>
+                          <th>Created</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line/60">
+                        {pagedSims.visible.map((s) => (
+                          <tr key={s.id} className="text-slate-300">
+                            <td className="px-5 py-2.5 text-white">{s.id}</td>
+                            <td>{names.get(s.district_id)}</td>
+                            <td>
+                              <Badge tone={s.status === "completed" ? "green" : "red"}>{s.status}</Badge>
+                            </td>
+                            <td className="text-xs text-slate-500">{fmtDate(s.created_at)}</td>
+                            <td className="space-x-3 pr-5 text-right">
+                              <button className="text-xs text-cyan-300 hover:underline" onClick={() => open(s)}>
+                                Open
+                              </button>
+                              {!demo && s.status === "completed" && (
+                                <button className="inline-flex items-center gap-1 text-xs text-cyan-300 hover:underline" onClick={() => pdf(s.id)}>
+                                  <Download className="h-3 w-3" />
+                                  PDF
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {pagedSims.hasMore && (
+                      <div className="border-t border-line/60 p-3 text-center">
+                        <Button variant="ghost" size="sm" onClick={() => setVisibleCount((c) => c + HISTORY_PAGE_SIZE)}>
+                          Show more ({pagedSims.remaining} remaining)
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             )}
           </Card>
         </div>
