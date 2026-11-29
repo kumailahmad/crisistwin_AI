@@ -41,6 +41,24 @@ export function boundAiPrompt(prompt: string, maxChars = MAX_AI_PROMPT_CHARS): s
   return prompt.slice(0, maxChars);
 }
 
+async function extractSafeError(res: Response): Promise<string> {
+  try {
+    const text = (await res.text()).slice(0, 300);
+    try {
+      const parsed = JSON.parse(text) as { error?: { message?: string }; message?: string };
+      const msg = parsed?.error?.message || parsed?.message;
+      if (typeof msg === "string" && msg.trim()) {
+        return msg.trim().slice(0, 160);
+      }
+    } catch {
+      /* not JSON */
+    }
+    return text.replace(/[\r\n]+/g, " ").trim().slice(0, 140);
+  } catch {
+    return "";
+  }
+}
+
 async function postWithRetry(url: string, init: RequestInit, timeoutMs = 25_000): Promise<Response> {
   for (const attempt of [0, 1]) {
     const ctl = new AbortController();
@@ -48,10 +66,13 @@ async function postWithRetry(url: string, init: RequestInit, timeoutMs = 25_000)
     try {
       const res = await fetch(url, { ...init, signal: ctl.signal });
       if ([429, 500, 502, 503].includes(res.status) && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1200));
+        await new Promise((r) => setTimeout(r, 900));
         continue;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const detail = await extractSafeError(res);
+        throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+      }
       return res;
     } finally {
       clearTimeout(timer);
@@ -67,7 +88,82 @@ function resolveModel(provider: "groq" | "gemini", configured?: string): string 
     return validConfigured || process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
   }
   const validConfigured = c && c.startsWith("gemini-") ? c : undefined;
-  return validConfigured || process.env.GEMINI_MODEL || "gemini-2.0-flash";
+  return validConfigured || process.env.GEMINI_MODEL || "gemini-2.5-flash";
+}
+
+async function callGroq(prompt: string, model: string): Promise<{ reply: string; provider: string; model: string }> {
+  const sendReq = (targetModel: string) =>
+    postWithRetry("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        temperature: 0.2,
+        max_tokens: 750,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: prompt },
+        ],
+      }),
+    });
+
+  let usedModel = model;
+  let res: Response;
+  try {
+    res = await sendReq(model);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "llama-3.3-70b-versatile") {
+      usedModel = "llama-3.3-70b-versatile";
+      res = await sendReq(usedModel);
+    } else {
+      throw err;
+    }
+  }
+  const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+  const text = json.choices?.[0]?.message?.content ?? "";
+  if (!text.trim()) throw new AIFailure("AI provider returned an empty answer");
+  return { reply: text, provider: "groq", model: usedModel };
+}
+
+async function callGemini(prompt: string, model: string): Promise<{ reply: string; provider: string; model: string }> {
+  const sendReq = (targetModel: string) =>
+    postWithRetry(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": process.env.GEMINI_API_KEY || "",
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          generationConfig: { temperature: 0.2, maxOutputTokens: 750 },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+        }),
+      }
+    );
+
+  let usedModel = model;
+  let res: Response;
+  try {
+    res = await sendReq(model);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "gemini-2.0-flash") {
+      usedModel = "gemini-2.0-flash";
+      res = await sendReq(usedModel);
+    } else {
+      throw err;
+    }
+  }
+  const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  if (!text.trim()) throw new AIFailure("AI provider returned an empty answer");
+  return { reply: text, provider: "gemini", model: usedModel };
 }
 
 export async function callAi(
@@ -84,52 +180,20 @@ export async function callAi(
   }
 
   const prompt = boundAiPrompt(rawPrompt);
+  const pref = opts.config?.provider_preference ?? (process.env.AI_PROVIDER || "auto").toLowerCase();
   const configuredModel = opts.config?.model?.trim();
   try {
-    let text = "";
-    let model = "";
     if (provider === "groq") {
-      model = resolveModel("groq", configuredModel);
-      const res = await postWithRetry("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          max_tokens: 750,
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: prompt },
-          ],
-        }),
-      });
-      const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      text = json.choices?.[0]?.message?.content ?? "";
-    } else {
-      model = resolveModel("gemini", configuredModel);
-      const res = await postWithRetry(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": process.env.GEMINI_API_KEY || "",
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            generationConfig: { temperature: 0.2, maxOutputTokens: 750 },
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-          }),
+      try {
+        return await callGroq(prompt, resolveModel("groq", configuredModel));
+      } catch (groqErr) {
+        if (pref === "auto" && process.env.GEMINI_API_KEY?.trim()) {
+          return await callGemini(prompt, resolveModel("gemini", configuredModel));
         }
-      );
-      const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-      text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+        throw groqErr;
+      }
     }
-    if (!text.trim()) throw new AIFailure("AI provider returned an empty answer");
-    return { reply: text, provider, model };
+    return await callGemini(prompt, resolveModel("gemini", configuredModel));
   } catch (err) {
     if (err instanceof AIUnavailable || err instanceof AIFailure) throw err;
     throw new AIFailure(err instanceof Error ? err.message : "AI provider request failed");
@@ -186,56 +250,41 @@ export async function streamAi(
   }
 
   const prompt = boundAiPrompt(rawPrompt);
+  const pref = opts.config?.provider_preference ?? (process.env.AI_PROVIDER || "auto").toLowerCase();
   const configuredModel = opts.config?.model?.trim();
 
-  try {
-    if (provider === "groq") {
-      const model = resolveModel("groq", configuredModel);
-      const res = await postWithRetry("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          max_tokens: 750,
-          stream: true,
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: prompt },
-          ],
-        }),
-      });
-      if (!res.body) throw new AIFailure("Streaming body missing");
-      const stream = parseSseStream(res.body, (payload) => {
-        try {
-          const j = JSON.parse(payload) as { choices?: { delta?: { content?: string } }[] };
-          return j.choices?.[0]?.delta?.content ?? "";
-        } catch {
-          return "";
-        }
-      });
-      return { stream, provider, model };
-    }
-
+  const startGeminiStream = async () => {
     const model = resolveModel("gemini", configuredModel);
-    const res = await postWithRetry(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": process.env.GEMINI_API_KEY || "",
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          generationConfig: { temperature: 0.2, maxOutputTokens: 750 },
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-        }),
+    const sendStream = (targetModel: string) =>
+      postWithRetry(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:streamGenerateContent?alt=sse`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": process.env.GEMINI_API_KEY || "",
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            generationConfig: { temperature: 0.2, maxOutputTokens: 750 },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+          }),
+        }
+      );
+
+    let usedModel = model;
+    let res: Response;
+    try {
+      res = await sendStream(model);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "gemini-2.0-flash") {
+        usedModel = "gemini-2.0-flash";
+        res = await sendStream(usedModel);
+      } else {
+        throw err;
       }
-    );
+    }
     if (!res.body) throw new AIFailure("Streaming body missing");
     const stream = parseSseStream(res.body, (payload) => {
       try {
@@ -245,7 +294,64 @@ export async function streamAi(
         return "";
       }
     });
-    return { stream, provider, model };
+    return { stream, provider: "gemini", model: usedModel };
+  };
+
+  try {
+    if (provider === "groq") {
+      try {
+        const model = resolveModel("groq", configuredModel);
+        const sendStream = (targetModel: string) =>
+          postWithRetry("https://api.groq.com/openai/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+            },
+            body: JSON.stringify({
+              model: targetModel,
+              temperature: 0.2,
+              max_tokens: 750,
+              stream: true,
+              messages: [
+                { role: "system", content: SYSTEM_PROMPT },
+                { role: "user", content: prompt },
+              ],
+            }),
+          });
+
+        let usedModel = model;
+        let res: Response;
+        try {
+          res = await sendStream(model);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "";
+          if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "llama-3.3-70b-versatile") {
+            usedModel = "llama-3.3-70b-versatile";
+            res = await sendStream(usedModel);
+          } else {
+            throw err;
+          }
+        }
+        if (!res.body) throw new AIFailure("Streaming body missing");
+        const stream = parseSseStream(res.body, (payload) => {
+          try {
+            const j = JSON.parse(payload) as { choices?: { delta?: { content?: string } }[] };
+            return j.choices?.[0]?.delta?.content ?? "";
+          } catch {
+            return "";
+          }
+        });
+        return { stream, provider: "groq", model: usedModel };
+      } catch (groqErr) {
+        if (pref === "auto" && process.env.GEMINI_API_KEY?.trim()) {
+          return await startGeminiStream();
+        }
+        throw groqErr;
+      }
+    }
+
+    return await startGeminiStream();
   } catch (err) {
     if (err instanceof AIUnavailable || err instanceof AIFailure) throw err;
     throw new AIFailure(err instanceof Error ? err.message : "AI streaming request failed");

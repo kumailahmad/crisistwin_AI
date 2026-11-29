@@ -341,25 +341,6 @@ export function AboutContent({ districts }: { districts: District[] }) {
         subtitle="System overview, technology, Balochistan district monitoring, safety guidelines, privacy, and project information."
       />
 
-      {/* Quick Jump Pills */}
-      <div className="flex flex-wrap gap-1.5">
-        {sections.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => setOpenTopic(s.id)}
-            className={cn(
-              "min-h-[34px] rounded-xl border px-3 py-1 text-xs font-medium transition",
-              openTopic === s.id
-                ? "border-[#21C7D9] bg-[#21C7D9]/15 font-semibold text-[#0b7280] dark:text-[#21C7D9]"
-                : "border-ct-border bg-ct-surface text-ct-secondary hover:border-[#21C7D9]/50 hover:text-ct-text"
-            )}
-          >
-            {s.title}
-          </button>
-        ))}
-      </div>
-
       {/* Expandable Accordion Sections */}
       <div className="space-y-3">
         {sections.map((s) => {

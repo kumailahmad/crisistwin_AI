@@ -305,12 +305,15 @@ export const assistant = {
     });
 
     if (!r.ok) {
-      let detail = `Request failed (${r.status})`;
-      try {
-        const errBody = (await r.json()) as { detail?: string };
-        if (errBody?.detail) detail = errBody.detail;
-      } catch {
-        /* ignore */
+      let detail = r.statusText || `Request failed (${r.status})`;
+      const errCt = r.headers.get("content-type") ?? "";
+      if (errCt.includes("json")) {
+        try {
+          const errBody = (await r.json()) as { detail?: string };
+          if (errBody?.detail) detail = errBody.detail;
+        } catch {
+          /* ignore */
+        }
       }
       const err = new Error(detail) as Error & { status?: number };
       err.status = r.status;
@@ -319,9 +322,20 @@ export const assistant = {
 
     const ct = r.headers.get("content-type") ?? "";
     if (!ct.includes("text/event-stream") || !r.body) {
-      const json = (await r.json()) as ChatReply;
-      if (json.reply) onDelta(json.reply);
-      return json;
+      if (!ct.includes("json")) {
+        const err = new Error("The AI assistant endpoint returned an unexpected response. Please try again.") as Error & { status?: number };
+        err.status = r.status || 502;
+        throw err;
+      }
+      try {
+        const json = (await r.json()) as ChatReply;
+        if (json.reply) onDelta(json.reply);
+        return json;
+      } catch {
+        const err = new Error("Received an invalid response from the AI assistant. Please try again.") as Error & { status?: number };
+        err.status = r.status || 502;
+        throw err;
+      }
     }
 
     const reader = r.body.getReader();
@@ -335,28 +349,34 @@ export const assistant = {
       if (!line.startsWith("data:")) return;
       const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") return;
+      let ev: { delta?: string; done?: boolean; disclaimer?: string; error?: string };
       try {
-        const ev = JSON.parse(payload) as { delta?: string; done?: boolean; disclaimer?: string; error?: string };
-        if (ev.error) throw new Error(ev.error);
-        if (ev.delta) {
-          fullReply += ev.delta;
-          onDelta(ev.delta);
-        }
-        if (ev.disclaimer) disclaimer = ev.disclaimer;
-      } catch (err) {
-        if (err instanceof Error && err.message && !err.message.includes("JSON")) throw err;
+        ev = JSON.parse(payload) as { delta?: string; done?: boolean; disclaimer?: string; error?: string };
+      } catch {
+        return;
       }
+      if (ev.error) throw new Error(ev.error);
+      if (ev.delta) {
+        fullReply += ev.delta;
+        onDelta(ev.delta);
+      }
+      if (ev.disclaimer) disclaimer = ev.disclaimer;
     };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) processLine(line);
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) processLine(line);
+      }
+      if (buffer.trim()) processLine(buffer);
+    } finally {
+      reader.releaseLock();
     }
-    if (buffer.trim()) processLine(buffer);
+
     if (!fullReply.trim()) {
       throw new Error("No response was received from the AI provider. Please try again.");
     }

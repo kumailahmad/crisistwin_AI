@@ -71,6 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isTechnicalDark =
     isAdminZone || isDepartmentZone || TECHNICAL_ROUTES.some((r) => path === r || path.startsWith(r + "/"));
   const isHome = !isAdminZone && !isDepartmentZone && (path === "/" || path === "/dashboard");
+  const isFullScreenChat = path === "/assistant" || path.startsWith("/assistant/");
 
   const loc = useCitizenLocation(STATIC_DISTRICT_OPTIONS);
   const activeDistrictName = useMemo(
@@ -186,6 +187,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div
       className={cn(
         "min-h-screen flex flex-col overflow-x-clip",
+        isFullScreenChat && "h-dvh overflow-hidden",
         isHome && "lg:h-dvh lg:overflow-hidden",
         isTechnicalDark && "dark ct-command-surface"
       )}
@@ -327,6 +329,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Top Navigation Bar — Logo on Left, 5 Citizen Items Centered, Controls + Menu on Far Right */}
+      {!isFullScreenChat && (
       <header className="sticky top-0 z-[900] border-b border-ct-border bg-ct-surface/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-[1400px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-8">
           <div className="flex min-w-0 items-center">
@@ -485,10 +488,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </header>
+      )}
 
-      <NetworkOfflineBanner />
+      {!isFullScreenChat && <NetworkOfflineBanner />}
 
-      {offline && (
+      {!isFullScreenChat && offline && (
         <div
           role="alert"
           className="flex items-center gap-3 border-b border-[#DC454D]/30 bg-[#DC454D]/10 px-4 py-2 text-sm text-[#991b1b] dark:text-red-200 lg:px-8"
@@ -501,23 +505,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <div className={cn("min-w-0 flex-1 pb-20 lg:pb-8", isHome && "flex flex-col pb-20 lg:min-h-0 lg:pb-3")}>
-        <main
-          id="main"
-          tabIndex={-1}
-          className={cn(
-            "mx-auto w-full max-w-[1320px] px-4 py-5 outline-none lg:px-8",
-            isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col lg:py-4"
-          )}
-        >
-          <div className={cn(isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col")}>
-            {children}
-          </div>
+      {isFullScreenChat ? (
+        <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-hidden outline-none">
+          {children}
         </main>
-      </div>
+      ) : (
+        <div className={cn("min-w-0 flex-1 pb-20 lg:pb-8", isHome && "flex flex-col pb-20 lg:min-h-0 lg:pb-3")}>
+          <main
+            id="main"
+            tabIndex={-1}
+            className={cn(
+              "mx-auto w-full max-w-[1320px] px-4 py-5 outline-none lg:px-8",
+              isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col lg:py-4"
+            )}
+          >
+            <div className={cn(isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col")}>
+              {children}
+            </div>
+          </main>
+        </div>
+      )}
 
       {/* Citizen Mobile Bottom Tab Bar — 5 main items only, 64px height */}
-      {!isAdminZone && !isDepartmentZone && (
+      {!isAdminZone && !isDepartmentZone && !isFullScreenChat && (
         <nav
           aria-label="Mobile navigation"
           className="no-print pb-safe fixed bottom-0 left-0 right-0 z-[1400] grid h-16 grid-cols-5 border-t border-ct-border bg-ct-surface/95 backdrop-blur-md lg:hidden"

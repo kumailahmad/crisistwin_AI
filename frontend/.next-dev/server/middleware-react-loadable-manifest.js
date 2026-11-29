@@ -1,1 +1,1 @@
-self.__REACT_LOADABLE_MANIFEST="{}"
+self.__REACT_LOADABLE_MANIFEST="{\"lib/services.ts -> @/lib/auth/token\":{\"id\":\"lib/services.ts -> @/lib/auth/token\",\"files\":[]},\"lib/services.ts -> @/lib/config\":{\"id\":\"lib/services.ts -> @/lib/config\",\"files\":[]}}"

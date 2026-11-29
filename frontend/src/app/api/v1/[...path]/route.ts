@@ -1927,31 +1927,32 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
 
     if (resolvedDistrictId) {
       const d = store.districts.find((x) => x.id === resolvedDistrictId);
-      if (!d) return err(404, "District not found");
-      ctx.district = { id: d.id, name: d.name, verified: d.verified, has_boundary: d.has_boundary };
-      const last = store.assessments.find((a) => a.district_id === d.id);
-      if (last) {
-        ctx.latest_risk_assessment = {
-          id: last.id,
-          category: last.category,
-          score: last.score,
-          missing: last.result.missing,
-        };
+      if (d) {
+        ctx.district = { id: d.id, name: d.name, verified: d.verified, has_boundary: d.has_boundary };
+        const last = store.assessments.find((a) => a.district_id === d.id);
+        if (last) {
+          ctx.latest_risk_assessment = {
+            id: last.id,
+            category: last.category,
+            score: last.score,
+            missing: last.result.missing,
+          };
+        }
+        ctx.hospital_directory_from_health_department = contacts.hospitals
+          .filter((h) => h.district.toLowerCase() === d.name.toLowerCase())
+          .slice(0, 8)
+          .map((h) => ({ name: h.name, phone: h.phone }));
+        ctx.resources = store.resources
+          .filter((r) => r.district_id === d.id)
+          .slice(0, 8)
+          .map((r) => ({
+            name: r.name,
+            type: r.type,
+            availability_status: r.availability_status ?? "available",
+            verified: r.verified,
+            phone: r.verified ? r.phone : null,
+          }));
       }
-      ctx.hospital_directory_from_health_department = contacts.hospitals
-        .filter((h) => h.district.toLowerCase() === d.name.toLowerCase())
-        .slice(0, 8)
-        .map((h) => ({ name: h.name, phone: h.phone }));
-      ctx.resources = store.resources
-        .filter((r) => r.district_id === d.id)
-        .slice(0, 8)
-        .map((r) => ({
-          name: r.name,
-          type: r.type,
-          availability_status: r.availability_status ?? "available",
-          verified: r.verified,
-          phone: r.verified ? r.phone : null,
-        }));
     }
 
     if (body.simulation_id) {
@@ -2006,10 +2007,24 @@ async function handleInner(req: NextRequest, context: { params: Promise<{ path: 
                 created_at: new Date().toISOString(),
               });
               if (store.aiLogs.length > 500) store.aiLogs.length = 500;
-              await saveStoreAsync(store, { scopes: ["agent"] });
             } catch (e) {
               const msg = e instanceof Error ? e.message : "Streaming interrupted";
-              controller.enqueue(enc.encode(`data: ${JSON.stringify({ error: msg })}\n\n`));
+              store.aiLogs.unshift({
+                id: store.nextId.aiLog++,
+                user_id: u?.id ?? null,
+                language,
+                provider,
+                model,
+                district_id: resolvedDistrictId,
+                status: "error",
+                latency_ms: Date.now() - startMs,
+                prompt_chars: prompt.length,
+                reply_chars: replyChars,
+                error_message: msg,
+                created_at: new Date().toISOString(),
+              });
+              if (store.aiLogs.length > 500) store.aiLogs.length = 500;
+              controller.enqueue(enc.encode(`data: ${JSON.stringify({ error: "The AI provider could not answer right now. Please try again." })}\n\n`));
             } finally {
               controller.close();
             }
@@ -2488,9 +2503,11 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
 
   const m = req.method.toUpperCase();
   let dbSaveDurMs = 0;
-  // Incident POST & streaming chat handle persistence directly so confirmation returns cleanly without blocking twice
-  const alreadySaved = (m === "POST" && route === "incidents") || res.headers.get("content-type")?.includes("text/event-stream");
-  if (!alreadySaved && m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && res.status < 400) {
+  // Read-only / incident POST & streaming chat avoid redundant full-store DB writes on every request
+  const skipPostSave =
+    (m === "POST" && (route === "incidents" || route === "assistant/chat" || route === "incidents/track" || route === "department-manager/rules/test")) ||
+    res.headers.get("content-type")?.includes("text/event-stream");
+  if (!skipPostSave && m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && res.status < 400) {
     const tDb = performance.now();
     await saveStoreAsync(await getStoreAsync(), { scopes: scopesForRoute(route) });
     dbSaveDurMs = performance.now() - tDb;
