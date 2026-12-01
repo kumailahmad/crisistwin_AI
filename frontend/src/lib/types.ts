@@ -299,13 +299,80 @@ export type IncidentType =
 export type IncidentSeverity = "low" | "medium" | "high" | "critical";
 export type IncidentStatus = "pending" | "under_review" | "verified" | "response_assigned" | "resolved" | "rejected";
 
+export type EvidenceClassification =
+  | "VALID_CRISIS_EVIDENCE"
+  | "PERSONAL_SELFIE"
+  | "PORTRAIT_OR_PERSONAL_PHOTO"
+  | "UNRELATED_IMAGE"
+  | "SCREENSHOT_OR_MEME"
+  | "UNCLEAR_OR_UNVERIFIABLE";
+
+export type EvidenceVerificationStatus =
+  | "checking"
+  | "verified"
+  | "rejected"
+  | "requires_admin_review"
+  | "pending_review"
+  | "admin_approved"
+  | "admin_rejected";
+
+export interface EvidenceVerificationResult {
+  status: "verified" | "rejected" | "requires_admin_review" | "pending_review";
+  classification: EvidenceClassification;
+  confidence: number;
+  matches_category: boolean;
+  contains_person: boolean;
+  user_message: string;
+  reason: string;
+  provider: string | null;
+  model: string | null;
+  ai_available: boolean;
+  detected_format: "jpeg" | "png" | "webp";
+  width: number;
+  height: number;
+  size: number;
+  sha256: string;
+  exif_stripped: boolean;
+  had_exif: boolean;
+  evidence_token?: string;
+}
+
 export interface IncidentMediaMeta {
   id: number;
   width: number;
   height: number;
   size: number;
   sha256: string;
+  content_type?: string;
+  verification_status?: EvidenceVerificationStatus;
+  ai_classification?: EvidenceClassification | null;
+  ai_confidence?: number | null;
+  ai_matches_category?: boolean | null;
+  ai_reason?: string | null;
+  ai_provider?: string | null;
+  ai_model?: string | null;
+  exif_stripped?: boolean;
+  had_exif?: boolean;
+  admin_decision?: "approved" | "rejected" | null;
+  admin_decision_by?: number | null;
+  admin_decision_by_name?: string | null;
+  admin_decision_at?: string | null;
+  admin_decision_note?: string | null;
+  created_at?: string;
   local?: string;
+}
+
+export interface AdminEvidenceItem {
+  incident_id: number;
+  incident_code: string;
+  incident_type: IncidentType;
+  incident_severity: IncidentSeverity;
+  incident_status: IncidentStatus;
+  incident_description: string;
+  district_name: string | null;
+  reporter_type: "citizen" | "guest" | "admin";
+  submitted_at: string;
+  media: IncidentMediaMeta;
 }
 
 export interface IncidentHistoryEntry {
@@ -331,6 +398,7 @@ export interface Incident {
   created_at: string;
   observed_at: string | null;
   photo_count: number;
+  evidence_status?: "none" | "verified" | "requires_review" | "pending_review" | "rejected";
   accuracy_m?: number | null;
   location_source?: string;
   contact_phone?: string | null;

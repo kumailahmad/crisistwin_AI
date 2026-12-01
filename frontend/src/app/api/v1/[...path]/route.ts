@@ -8,6 +8,7 @@ import {
   aiRateOk,
   createAccessToken,
   decodeAccessToken,
+  evidenceVerifyRateOk,
   flagRateOk,
   generateGuestVerificationCode,
   generateOpaqueToken,
@@ -24,11 +25,14 @@ import {
   verifyOpaqueSecret,
   verifyPassword,
 } from "@/lib/server/auth";
+import { verifyCrisisEvidenceImage, verifyEvidenceToken } from "@/lib/server/evidenceVerification";
 import { inBalochistan, kmBetween, pointInGeometry, validatePolygon } from "@/lib/server/geo";
+import { getEvidenceLimits, ImageValidationError, sanitizeUploadedImage } from "@/lib/server/imageSecurity";
 import { buildSimulationPdf } from "@/lib/server/pdf";
 import { cachedPublicJson, invalidateCache, noStoreJson } from "@/lib/server/responseCache";
 import {
   addAudit,
+  computeIncidentEvidenceStatus,
   getContacts,
   getStoreAsync,
   invalidateStoreCache,
@@ -40,6 +44,7 @@ import {
   saveStoreAsync,
   type Store,
   type StoredIncident,
+  type StoredMedia,
   type StoredUser,
 } from "@/lib/server/store";
 import { handleDepartmentRoutes } from "@/lib/server/departmentApi";
@@ -48,9 +53,11 @@ import { getDbStatus, isDatabaseConfigured, sendAdminAccountAlert, type SyncScop
 import { buildCsv, computeAnalytics } from "@/lib/utils/analytics";
 import { buildDistrictNameMap } from "@/lib/utils/perf";
 import type {
+  AdminEvidenceItem,
   AlertItem,
   AssistantLanguage,
   AvailabilityStatus,
+  EvidenceVerificationStatus,
   IncidentSeverity,
   IncidentStatus,
   IncidentType,
@@ -152,6 +159,8 @@ function scopesForRoute(route: string): SyncScope[] {
   if (seg === "datasets") return ["datasets", "audit"];
   if (seg === "districts") return ["districts", "audit"];
   if (seg === "alerts") return ["alerts", "notifications", "audit"];
+  if (route === "incidents/verify-evidence") return ["audit"];
+  if (route.startsWith("admin/evidence")) return ["incidents", "notifications", "audit"];
   if (seg === "incidents") return ["incidents", "notifications", "audit"];
   if (seg === "notifications") return ["notifications"];
   if (seg === "auth" || seg === "users") return ["users", "notifications", "audit"];
@@ -333,6 +342,7 @@ function incidentOut(
       assigned_department_id: i.assigned_department_id ?? null,
       assigned_department_name: i.assigned_department_name ?? null,
       escalated: Boolean(i.escalated),
+      evidence_status: i.evidence_status ?? computeIncidentEvidenceStatus(i.media_blobs),
       history: opts.summary ? [] : i.history ?? [],
       media: opts.summary
         ? []
@@ -342,6 +352,22 @@ function incidentOut(
             height: m.height,
             size: m.size,
             sha256: m.sha256,
+            content_type: m.content_type,
+            verification_status: m.verification_status ?? "pending_review",
+            ai_classification: m.ai_classification ?? null,
+            ai_confidence: m.ai_confidence ?? null,
+            ai_matches_category: m.ai_matches_category ?? null,
+            ai_reason: m.ai_reason ?? null,
+            ai_provider: m.ai_provider ?? null,
+            ai_model: m.ai_model ?? null,
+            exif_stripped: Boolean(m.exif_stripped),
+            had_exif: Boolean(m.had_exif),
+            admin_decision: m.admin_decision ?? null,
+            admin_decision_by: m.admin_decision_by ?? null,
+            admin_decision_by_name: m.admin_decision_by_name ?? null,
+            admin_decision_at: m.admin_decision_at ?? null,
+            admin_decision_note: m.admin_decision_note ?? null,
+            created_at: m.created_at ?? i.created_at,
           })),
     });
   }
@@ -1627,6 +1653,81 @@ async function handleInner(
     return noStoreJson({ total: store.incidents.length, ...counts });
   }
 
+  if (route === "incidents/evidence-config" && method === "GET") {
+    const limits = getEvidenceLimits();
+    return noStoreJson({
+      max_images: limits.maxImages,
+      max_bytes: limits.maxBytes,
+      min_confidence: limits.minConfidence,
+      allowed_formats: ["jpg", "jpeg", "png", "webp"],
+    });
+  }
+
+  if (route === "incidents/verify-evidence" && method === "POST") {
+    if (hasSessionCookie(req) && !verifyMutationOrigin(req)) {
+      return err(403, "Cross-origin state mutation rejected");
+    }
+    const u = getOptionalUser(req, store);
+    const ip = clientIp(req);
+    if (!evidenceVerifyRateOk(u ? u.id : `guest:${ip}`)) {
+      return err(429, "Too many image verification attempts. Please wait a few minutes and try again.");
+    }
+
+    let fd: FormData;
+    try {
+      fd = await req.formData();
+    } catch {
+      return err(400, "Invalid multipart form data");
+    }
+
+    const fileEntry = fd.get("photo");
+    if (!(fileEntry instanceof File) || fileEntry.size <= 0) {
+      return err(422, "Please choose an image file to verify.");
+    }
+    const rawType = typeof fd.get("type") === "string" ? String(fd.get("type")) : "other";
+    const incidentType = (INCIDENT_TYPES.has(rawType) ? rawType : "other") as IncidentType;
+    const description = typeof fd.get("description") === "string" ? String(fd.get("description")).trim().slice(0, 500) : "";
+
+    const limits = getEvidenceLimits();
+    const rawBuf = Buffer.from(await fileEntry.arrayBuffer());
+    let sanitized: ReturnType<typeof sanitizeUploadedImage>;
+    try {
+      sanitized = sanitizeUploadedImage(rawBuf, limits.maxBytes);
+    } catch (e) {
+      const msg = e instanceof ImageValidationError ? e.message : "Invalid or unsupported image file.";
+      addAudit(store, u?.id ?? null, "evidence_precheck_rejected", "incident_media", null, {
+        incident_type: incidentType,
+        reason: msg,
+        size: rawBuf.length,
+      });
+      return err(422, msg);
+    }
+
+    const result = await verifyCrisisEvidenceImage({
+      buffer: sanitized.buffer,
+      inspection: sanitized.inspection,
+      sha256: sanitized.sha256,
+      incidentType,
+      description,
+      visionModel: store.agentConfig.vision_model,
+      aiConfig: store.aiConfig,
+    });
+
+    if (result.status === "rejected" || result.status === "requires_admin_review" || result.status === "pending_review") {
+      addAudit(store, u?.id ?? null, `evidence_precheck_${result.status}`, "incident_media", null, {
+        incident_type: incidentType,
+        classification: result.classification,
+        confidence: result.confidence,
+        matches_category: result.matches_category,
+        ai_available: result.ai_available,
+        sha256: result.sha256,
+        format: result.detected_format,
+      });
+    }
+
+    return noStoreJson(result);
+  }
+
   if (route === "incidents") {
     if (method === "GET") {
       const admin = requireAdmin(req, store);
@@ -1707,26 +1808,145 @@ async function handleInner(
       if (contact_phone && !PHONE_RE.test(contact_phone)) return err(422, "Contact phone looks invalid");
       if (people_affected !== null && !(people_affected >= 0 && people_affected <= 1_000_000)) return err(422, "Invalid number of people");
 
+      const limits = getEvidenceLimits();
       const photoEntries = fd.getAll("photos").filter((x): x is File => x instanceof File && x.size > 0);
-      if (photoEntries.length > 4) return err(422, "At most 4 photos");
-      const allowedMime = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
-      const processed: { content_type: string; sha256: string; size: number; width: number; height: number; data: Buffer }[] = [];
-      for (const f of photoEntries) {
-        if (f.size > 8 * 1024 * 1024) return err(422, `${f.name}: Photo is larger than 8 MB`);
-        if (f.type && !allowedMime.has(f.type)) return err(422, `${f.name}: Only JPEG, PNG or WebP photos are accepted`);
-        const buf = Buffer.from(await f.arrayBuffer());
-        processed.push({
-          content_type: f.type || "image/jpeg",
-          sha256: crypto.createHash("sha256").update(buf).digest("hex"),
-          size: buf.length,
-          width: 0,
-          height: 0,
-          data: buf,
-        });
+      if (photoEntries.length > limits.maxImages) {
+        return err(422, `At most ${limits.maxImages} crisis evidence photos are allowed per report.`);
       }
 
       if (!incidentRateOk(u ? u.id : `guest:${ip}`)) {
         return err(429, "Too many reports in the last hour. If this is an emergency, call Police 15.");
+      }
+
+      let submittedTokens: string[] = [];
+      const rawTokens = str("evidence_tokens");
+      if (rawTokens) {
+        try {
+          const parsedTokens = JSON.parse(rawTokens) as unknown;
+          if (Array.isArray(parsedTokens)) {
+            submittedTokens = parsedTokens.filter((t): t is string => typeof t === "string");
+          } else if (parsedTokens && typeof parsedTokens === "object") {
+            submittedTokens = Object.values(parsedTokens as Record<string, unknown>).filter(
+              (t): t is string => typeof t === "string"
+            );
+          }
+        } catch {
+          submittedTokens = [];
+        }
+      }
+
+      const nowMediaIso = new Date().toISOString();
+      const processed: Omit<StoredMedia, "id" | "incident_id">[] = [];
+
+      for (let idx = 0; idx < photoEntries.length; idx++) {
+        const f = photoEntries[idx];
+        const rawBuf = Buffer.from(await f.arrayBuffer());
+        let sanitized: ReturnType<typeof sanitizeUploadedImage>;
+        try {
+          sanitized = sanitizeUploadedImage(rawBuf, limits.maxBytes);
+        } catch (e) {
+          const msg = e instanceof ImageValidationError ? e.message : "Invalid image file.";
+          addAudit(store, u?.id ?? null, "evidence_upload_rejected", "incident_media", null, {
+            incident_type: type,
+            reason: msg,
+            size: rawBuf.length,
+          });
+          return err(422, msg);
+        }
+
+        // Verify signed evidence token if provided and matching SHA-256 + category; otherwise run fresh server AI check
+        let verifiedClaims = null as ReturnType<typeof verifyEvidenceToken>;
+        const candidateByIdx = submittedTokens[idx];
+        if (candidateByIdx) {
+          verifiedClaims = verifyEvidenceToken(candidateByIdx, sanitized.sha256, type);
+        }
+        if (!verifiedClaims) {
+          for (const tok of submittedTokens) {
+            const match = verifyEvidenceToken(tok, sanitized.sha256, type);
+            if (match) {
+              verifiedClaims = match;
+              break;
+            }
+          }
+        }
+
+        let verStatus: EvidenceVerificationStatus;
+        let classification;
+        let confidence: number | null;
+        let matchesCategory: boolean | null;
+        let aiReason: string;
+        let provider: string | null;
+        let model: string | null;
+        let userMessage: string;
+
+        if (verifiedClaims) {
+          verStatus = verifiedClaims.status;
+          classification = verifiedClaims.classification;
+          confidence = verifiedClaims.confidence;
+          matchesCategory = verifiedClaims.matches_category;
+          aiReason = verifiedClaims.reason;
+          provider = verifiedClaims.provider;
+          model = verifiedClaims.model;
+          userMessage =
+            verStatus === "rejected"
+              ? classification === "PERSONAL_SELFIE" || classification === "PORTRAIT_OR_PERSONAL_PHOTO"
+                ? "Selfies and personal photographs are not accepted."
+                : "This image does not appear to show crisis-related evidence."
+              : "";
+        } else {
+          const fresh = await verifyCrisisEvidenceImage({
+            buffer: sanitized.buffer,
+            inspection: sanitized.inspection,
+            sha256: sanitized.sha256,
+            incidentType: type as IncidentType,
+            description,
+            visionModel: store.agentConfig.vision_model,
+            aiConfig: store.aiConfig,
+          });
+          verStatus = fresh.status;
+          classification = fresh.classification;
+          confidence = fresh.confidence;
+          matchesCategory = fresh.matches_category;
+          aiReason = fresh.reason;
+          provider = fresh.provider;
+          model = fresh.model;
+          userMessage = fresh.user_message;
+        }
+
+        if (verStatus === "rejected") {
+          addAudit(store, u?.id ?? null, "evidence_upload_rejected", "incident_media", null, {
+            incident_type: type,
+            classification,
+            confidence,
+            sha256: sanitized.sha256,
+            reason: aiReason,
+          });
+          return err(422, userMessage || "This image does not appear to show crisis-related evidence.");
+        }
+
+        processed.push({
+          content_type: sanitized.inspection.contentType,
+          sha256: sanitized.sha256,
+          size: sanitized.buffer.length,
+          width: sanitized.inspection.width,
+          height: sanitized.inspection.height,
+          data: sanitized.buffer,
+          verification_status: verStatus,
+          ai_classification: classification,
+          ai_confidence: confidence,
+          ai_matches_category: matchesCategory,
+          ai_reason: aiReason,
+          ai_provider: provider,
+          ai_model: model,
+          exif_stripped: true,
+          had_exif: sanitized.inspection.hadExif,
+          admin_decision: null,
+          admin_decision_by: null,
+          admin_decision_by_name: null,
+          admin_decision_at: null,
+          admin_decision_note: null,
+          created_at: nowMediaIso,
+        });
       }
 
       const dayAgo = Date.now() - 24 * 3600_000;
@@ -1751,6 +1971,8 @@ async function handleInner(
       const nowIso = new Date().toISOString();
       const guestTrackingCode = !u ? generateGuestVerificationCode(8) : undefined;
       const reporterType: StoredIncident["reporter_type"] = u ? (u.role === "admin" ? "admin" : "citizen") : "guest";
+      const mediaBlobs: StoredMedia[] = processed.map((m) => ({ ...m, id: store.nextId.media++, incident_id: incId }));
+      const evidenceStatus = computeIncidentEvidenceStatus(mediaBlobs);
       const inc: StoredIncident = {
         id: incId,
         code: newIncidentCode(store),
@@ -1784,7 +2006,8 @@ async function handleInner(
         reviewed_by: null,
         reviewed_at: null,
         created_at: nowIso,
-        photo_count: processed.length,
+        photo_count: mediaBlobs.length,
+        evidence_status: evidenceStatus,
         history: [
           {
             status: "pending",
@@ -1793,13 +2016,14 @@ async function handleInner(
             at: nowIso,
           },
         ],
-        media_blobs: processed.map((m) => ({ ...m, id: store.nextId.media++, incident_id: incId })),
+        media_blobs: mediaBlobs,
       };
       store.incidents.unshift(inc);
       addAudit(store, u?.id ?? null, "submit", "incident", inc.id, {
         code: inc.code,
         type,
-        photos: processed.length,
+        photos: mediaBlobs.length,
+        evidence_status: evidenceStatus,
         reporter_type: reporterType,
       });
       if (u && u.notification_prefs.incident_updates) {
@@ -1817,6 +2041,14 @@ async function handleInner(
         body: `${inc.type.replace(/_/g, " ")}${districtName ? ` in ${districtName}` : ""} · ${inc.description.slice(0, 120)}`,
         link: "/admin/departments?tab=monitoring",
       });
+      if (evidenceStatus === "requires_review" || evidenceStatus === "pending_review") {
+        notifyAdmins(store, {
+          kind: "incident",
+          title: `Evidence review needed for ${inc.code}`,
+          body: `${mediaBlobs.filter((m) => m.verification_status === "requires_admin_review" || m.verification_status === "pending_review").length} uploaded photo(s) queued for manual evidence verification.`,
+          link: "/admin/evidence",
+        });
+      }
       // Durable synchronous save before returning Reference ID; reject if DB write fails so ID is never phantom
       const dbStatus = await saveStoreAsync(store, { scopes: ["incidents", "notifications", "audit"] });
       if (isDatabaseConfigured() && !dbStatus.connected) {
@@ -1871,14 +2103,37 @@ async function handleInner(
     const u = getUser(req, store);
     if (u instanceof NextResponse) return u;
     const inc = store.incidents.find((i) => i.id === Number(segs[1]));
-    if (!inc || (inc.user_id !== u.id && u.role !== "admin")) return err(404, "Report not found");
+    if (!inc) return err(404, "Report not found");
+    const isAdmin = u.role === "admin";
+    const isReporter = inc.user_id !== null && inc.user_id === u.id;
+    const isAssignedDept =
+      u.role === "department" &&
+      Boolean(u.department_id) &&
+      (inc.assigned_department_id === u.department_id ||
+        store.incidentAssignments.some((a) => a.incident_id === inc.id && a.department_id === u.department_id));
+
+    if (!isAdmin && !isReporter && !isAssignedDept) {
+      return err(404, "Report not found");
+    }
+
     const m = inc.media_blobs.find((x) => x.id === Number(segs[3]));
     if (!m) return err(404, "Photo not found");
+
+    const status = m.verification_status ?? "verified";
+    if (!isAdmin) {
+      if (status === "rejected" || status === "admin_rejected") {
+        return err(403, "Rejected evidence images are restricted to administrators.");
+      }
+      if (isAssignedDept && status !== "verified" && status !== "admin_approved") {
+        return err(403, "Unverified evidence images are awaiting administrator verification.");
+      }
+    }
+
     return new NextResponse(new Uint8Array(m.data), {
       status: 200,
       headers: {
         "Content-Type": m.content_type,
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });
@@ -2621,6 +2876,171 @@ async function handleInner(
       database_connected: db.connected,
       database_provider: db.provider_label,
       database_error: db.error,
+    });
+  }
+
+  // ---- ADMIN EVIDENCE VERIFICATION PORTAL ----
+  if (route === "admin/evidence" && method === "GET") {
+    const admin = requireAdmin(req, store);
+    if (admin instanceof NextResponse) return admin;
+    const statusFilter = (req.nextUrl.searchParams.get("status") || "").trim();
+    const districtMap = buildDistrictNameMap(store.districts);
+    const items: AdminEvidenceItem[] = [];
+    const counts = {
+      total: 0,
+      requires_review: 0,
+      pending_review: 0,
+      verified: 0,
+      rejected: 0,
+    };
+
+    for (const inc of store.incidents) {
+      if (!inc.media_blobs?.length) continue;
+      const dName = inc.district_name ?? (inc.district_id ? districtMap.get(inc.district_id) ?? null : null);
+      for (const m of inc.media_blobs) {
+        const vs = m.verification_status ?? "pending_review";
+        counts.total++;
+        if (vs === "requires_admin_review") counts.requires_review++;
+        else if (vs === "pending_review" || vs === "checking") counts.pending_review++;
+        else if (vs === "verified" || vs === "admin_approved") counts.verified++;
+        else if (vs === "rejected" || vs === "admin_rejected") counts.rejected++;
+
+        if (statusFilter) {
+          if (statusFilter === "needs_review" && vs !== "requires_admin_review" && vs !== "pending_review") continue;
+          if (statusFilter === "requires_admin_review" && vs !== "requires_admin_review") continue;
+          if (statusFilter === "pending_review" && vs !== "pending_review") continue;
+          if (statusFilter === "verified" && vs !== "verified" && vs !== "admin_approved") continue;
+          if (statusFilter === "rejected" && vs !== "rejected" && vs !== "admin_rejected") continue;
+        }
+
+        items.push({
+          incident_id: inc.id,
+          incident_code: inc.code,
+          incident_type: inc.type,
+          incident_severity: inc.severity,
+          incident_status: inc.status,
+          incident_description: inc.description,
+          district_name: dName,
+          reporter_type: inc.reporter_type ?? (inc.user_id !== null ? "citizen" : "guest"),
+          submitted_at: inc.created_at,
+          media: {
+            id: m.id,
+            width: m.width,
+            height: m.height,
+            size: m.size,
+            sha256: m.sha256,
+            content_type: m.content_type,
+            verification_status: vs,
+            ai_classification: m.ai_classification ?? null,
+            ai_confidence: m.ai_confidence ?? null,
+            ai_matches_category: m.ai_matches_category ?? null,
+            ai_reason: m.ai_reason ?? null,
+            ai_provider: m.ai_provider ?? null,
+            ai_model: m.ai_model ?? null,
+            exif_stripped: Boolean(m.exif_stripped),
+            had_exif: Boolean(m.had_exif),
+            admin_decision: m.admin_decision ?? null,
+            admin_decision_by: m.admin_decision_by ?? null,
+            admin_decision_by_name: m.admin_decision_by_name ?? null,
+            admin_decision_at: m.admin_decision_at ?? null,
+            admin_decision_note: m.admin_decision_note ?? null,
+            created_at: m.created_at ?? inc.created_at,
+          },
+        });
+      }
+    }
+
+    const audit = store.auditLogs
+      .filter((a) => a.entity === "incident_media" || a.action.includes("evidence"))
+      .slice(0, 60);
+
+    return noStoreJson({ items, counts, audit });
+  }
+
+  if (segs[0] === "admin" && segs[1] === "evidence" && segs.length === 5 && segs[4] === "decision" && method === "POST") {
+    const admin = requireAdmin(req, store);
+    if (admin instanceof NextResponse) return admin;
+    const incId = Number(segs[2]);
+    const mediaId = Number(segs[3]);
+    const inc = store.incidents.find((i) => i.id === incId);
+    if (!inc) return err(404, "Incident report not found");
+    const media = inc.media_blobs.find((m) => m.id === mediaId);
+    if (!media) return err(404, "Evidence photo not found");
+
+    const body = await readJson<{ decision?: "approved" | "rejected"; note?: string }>(req);
+    if (body instanceof NextResponse) return body;
+    if (body.decision !== "approved" && body.decision !== "rejected") {
+      return err(422, "Decision must be 'approved' or 'rejected'");
+    }
+    const cleanNote = (body.note ?? "").trim().slice(0, 400) || null;
+    const prevStatus = media.verification_status ?? "pending_review";
+    const nowIso = new Date().toISOString();
+
+    media.admin_decision = body.decision;
+    media.verification_status = body.decision === "approved" ? "admin_approved" : "admin_rejected";
+    media.admin_decision_by = admin.id;
+    media.admin_decision_by_name = admin.full_name || admin.email;
+    media.admin_decision_at = nowIso;
+    media.admin_decision_note = cleanNote;
+    inc.evidence_status = computeIncidentEvidenceStatus(inc.media_blobs);
+
+    inc.history = [
+      ...(inc.history ?? []),
+      {
+        status: inc.status,
+        by_role: "admin",
+        note: `Evidence photo #${media.id} ${body.decision} by ${media.admin_decision_by_name}${cleanNote ? ` — ${cleanNote}` : ""}`,
+        at: nowIso,
+      },
+    ];
+
+    addAudit(
+      store,
+      admin.id,
+      body.decision === "approved" ? "approve_evidence" : "reject_evidence",
+      "incident_media",
+      media.id,
+      {
+        incident_id: inc.id,
+        incident_code: inc.code,
+        previous_status: prevStatus,
+        new_status: media.verification_status,
+        ai_classification: media.ai_classification ?? null,
+        ai_confidence: media.ai_confidence ?? null,
+        note: cleanNote,
+      }
+    );
+
+    if (inc.user_id !== null) {
+      const reporter = store.users.find((x) => x.id === inc.user_id);
+      if (reporter && reporter.notification_prefs.incident_updates) {
+        pushNotification(store, {
+          user_id: reporter.id,
+          kind: "incident",
+          title: `Evidence photo ${body.decision} (${inc.code})`,
+          body:
+            body.decision === "approved"
+              ? `An administrator verified your uploaded evidence photo for report ${inc.code}.`
+              : `An uploaded photo on report ${inc.code} was rejected by an administrator${cleanNote ? `: ${cleanNote}` : "."}`,
+          link: "/report",
+        });
+      }
+    }
+
+    invalidateCache("incidents_public");
+    return noStoreJson({
+      incident_id: inc.id,
+      incident_code: inc.code,
+      evidence_status: inc.evidence_status,
+      media: {
+        id: media.id,
+        verification_status: media.verification_status,
+        admin_decision: media.admin_decision,
+        admin_decision_by: media.admin_decision_by,
+        admin_decision_by_name: media.admin_decision_by_name,
+        admin_decision_at: media.admin_decision_at,
+        admin_decision_note: media.admin_decision_note,
+      },
     });
   }
 

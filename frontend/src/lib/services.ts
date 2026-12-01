@@ -3,6 +3,7 @@ import { isDemo } from "@/lib/auth/token";
 import { assess, DISCLAIMER as RISK_DISCLAIMER } from "@/lib/demo/riskEngine";
 import { demoStore } from "@/lib/demo/store";
 import type {
+  AdminEvidenceItem,
   AdminStats,
   AgentConfiguration,
   AgentExecutionLog,
@@ -21,6 +22,8 @@ import type {
   District,
   EscalationLog,
   EscalationRule,
+  EvidenceVerificationResult,
+  EvidenceVerificationStatus,
   Incident,
   IncidentAssignment,
   IncidentSeverity,
@@ -455,13 +458,31 @@ export type IncidentForm = {
   observed_at?: string;
 };
 
+export interface EvidenceConfigResponse {
+  max_images: number;
+  max_bytes: number;
+  min_confidence: number;
+  allowed_formats: string[];
+}
+
 export const incidents = {
-  submit: async (f: IncidentForm, photos: File[]): Promise<Incident> => {
+  evidenceConfig: () => api<EvidenceConfigResponse>("/incidents/evidence-config"),
+  verifyEvidence: async (photo: File, type: IncidentType, description?: string): Promise<EvidenceVerificationResult> => {
+    const fd = new FormData();
+    fd.append("photo", photo, photo.name);
+    fd.append("type", type);
+    if (description) fd.append("description", description);
+    return api<EvidenceVerificationResult>("/incidents/verify-evidence", { method: "POST", body: fd });
+  },
+  submit: async (f: IncidentForm, photos: File[], evidenceTokens?: string[]): Promise<Incident> => {
     const fd = new FormData();
     Object.entries(f).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== "") fd.append(k, String(v));
     });
     photos.forEach((p) => fd.append("photos", p, p.name));
+    if (evidenceTokens?.length) {
+      fd.append("evidence_tokens", JSON.stringify(evidenceTokens));
+    }
     return api<Incident>("/incidents", { method: "POST", body: fd });
   },
   mine: async (): Promise<Incident[]> => api<Incident[]>("/incidents/mine"),
@@ -488,6 +509,30 @@ export const incidents = {
   flag: (id: number, reason: string) => api<{ id: number; flag_count: number }>(`/incidents/${id}/flag`, { method: "POST", json: { reason } }),
   remove: (id: number) => api<void>(`/incidents/${id}`, { method: "DELETE" }),
   photo: async (iid: number, mid: number): Promise<string> => URL.createObjectURL(await api<Blob>(`/incidents/${iid}/media/${mid}`)),
+};
+
+export const adminEvidence = {
+  list: (status?: string) =>
+    api<{
+      items: AdminEvidenceItem[];
+      counts: { total: number; requires_review: number; pending_review: number; verified: number; rejected: number };
+      audit: AuditLog[];
+    }>(`/admin/evidence${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  decide: (incidentId: number, mediaId: number, b: { decision: "approved" | "rejected"; note?: string }) =>
+    api<{
+      incident_id: number;
+      incident_code: string;
+      evidence_status: Incident["evidence_status"];
+      media: {
+        id: number;
+        verification_status: EvidenceVerificationStatus;
+        admin_decision: "approved" | "rejected";
+        admin_decision_by: number;
+        admin_decision_by_name: string;
+        admin_decision_at: string;
+        admin_decision_note: string | null;
+      };
+    }>(`/admin/evidence/${incidentId}/${mediaId}/decision`, { method: "POST", json: b }),
 };
 
 export interface DepartmentPortalItem {

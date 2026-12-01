@@ -110,7 +110,15 @@ async function analyzePhotosWithGroqVision(
   visionModel: string,
   groqKey: string
 ): Promise<{ summary: string; model: string }> {
-  const images = inc.media_blobs.filter((b) => b.data.length > 0 && b.data.length <= MAX_VISION_BYTES).slice(0, 2);
+  const images = inc.media_blobs
+    .filter(
+      (b) =>
+        b.data.length > 0 &&
+        b.data.length <= MAX_VISION_BYTES &&
+        b.verification_status !== "rejected" &&
+        b.verification_status !== "admin_rejected"
+    )
+    .slice(0, 2);
   if (images.length === 0) return { summary: "", model: visionModel };
 
   const content: Record<string, unknown>[] = [

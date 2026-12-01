@@ -1,7 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -34,7 +34,12 @@ import {
   useToast,
 } from "@/components/ui";
 import type { Picked } from "@/components/incidents/LocationPicker";
-import { EvidencePhoto } from "@/components/incidents/Photos";
+import {
+  EvidencePhoto,
+  MAX_PHOTOS,
+  mediaVerificationBadge,
+  type EvidencePhotoItem,
+} from "@/components/incidents/Photos";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { saveGuestReceipt } from "@/lib/auth/token";
 import { cn } from "@/lib/cn";
@@ -99,7 +104,11 @@ export default function ReportEmergencyPage() {
   const [step, setStep] = useState(1);
   const [type, setType] = useState<IncidentType>("flood");
   const [severity, setSeverity] = useState<IncidentSeverity>("high");
-  const [files, setFiles] = useState<File[]>([]);
+  const [evidenceItems, setEvidenceItems] = useState<EvidencePhotoItem[]>([]);
+  const [evidenceLimits, setEvidenceLimits] = useState({ maxImages: MAX_PHOTOS, maxBytes: 8 * 1024 * 1024 });
+  const verifySeqRef = useRef<Record<string, number>>({});
+  const evidenceItemsRef = useRef<EvidencePhotoItem[]>([]);
+  evidenceItemsRef.current = evidenceItems;
   const [loc, setLoc] = useState<Picked | null>(null);
   const [manualDistrict, setManualDistrict] = useState("");
   const [desc, setDesc] = useState("");
@@ -140,11 +149,146 @@ export default function ReportEmergencyPage() {
     const onDown = () => setOnline(false);
     window.addEventListener("online", onUp);
     window.addEventListener("offline", onDown);
+    incidents
+      .evidenceConfig()
+      .then((cfg) => {
+        if (cfg?.max_images && cfg?.max_bytes) {
+          setEvidenceLimits({ maxImages: cfg.max_images, maxBytes: cfg.max_bytes });
+        }
+      })
+      .catch(() => undefined);
     return () => {
       window.removeEventListener("online", onUp);
       window.removeEventListener("offline", onDown);
+      evidenceItemsRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     };
   }, []);
+
+  async function runEvidenceCheck(itemId: string, file: File, targetType: IncidentType, contextDesc: string) {
+    const seq = (verifySeqRef.current[itemId] ?? 0) + 1;
+    verifySeqRef.current[itemId] = seq;
+    setEvidenceItems((prev) =>
+      prev.map((it) =>
+        it.id === itemId
+          ? { ...it, status: "checking", progress: 45, message: null, verification: null }
+          : it
+      )
+    );
+    try {
+      if (demo || (typeof navigator !== "undefined" && !navigator.onLine)) {
+        if (verifySeqRef.current[itemId] !== seq) return;
+        setEvidenceItems((prev) =>
+          prev.map((it) =>
+            it.id === itemId
+              ? {
+                  ...it,
+                  status: "pending_review",
+                  progress: 100,
+                  message: "Offline or preview mode: photo will be verified when submitted.",
+                  verification: null,
+                }
+              : it
+          )
+        );
+        return;
+      }
+
+      const res = await incidents.verifyEvidence(file, targetType, contextDesc.trim() || undefined);
+      if (verifySeqRef.current[itemId] !== seq) return;
+      setEvidenceItems((prev) =>
+        prev.map((it) =>
+          it.id === itemId
+            ? {
+                ...it,
+                status: res.status,
+                progress: 100,
+                message: res.user_message,
+                verification: res,
+              }
+            : it
+        )
+      );
+    } catch (err) {
+      if (verifySeqRef.current[itemId] !== seq) return;
+      const apiStatus = (err as { status?: number })?.status ?? 0;
+      const errMsg = (err as Error)?.message || "Could not verify image automatically.";
+      const isValidationRejection = apiStatus === 422 || apiStatus === 400;
+      setEvidenceItems((prev) =>
+        prev.map((it) =>
+          it.id === itemId
+            ? {
+                ...it,
+                status: isValidationRejection ? "rejected" : "pending_review",
+                progress: 100,
+                message: isValidationRejection
+                  ? errMsg
+                  : "Automatic image check is temporarily unavailable. This photo will be held for manual administrator review.",
+                verification: null,
+              }
+            : it
+        )
+      );
+    }
+  }
+
+  function handleAddEvidenceFiles(prepared: { file: File; originalName: string }[]) {
+    setStepErr(null);
+    const created: EvidencePhotoItem[] = prepared.map(({ file, originalName }) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      originalName,
+      previewUrl: URL.createObjectURL(file),
+      status: "checking",
+      progress: 25,
+      message: null,
+      verification: null,
+    }));
+    setEvidenceItems((prev) => [...prev, ...created]);
+    for (const item of created) {
+      void runEvidenceCheck(item.id, item.file, type, desc);
+    }
+  }
+
+  function handleReplaceEvidenceFile(id: string, prepared: { file: File; originalName: string }) {
+    setStepErr(null);
+    const nextUrl = URL.createObjectURL(prepared.file);
+    setEvidenceItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        URL.revokeObjectURL(it.previewUrl);
+        return {
+          ...it,
+          file: prepared.file,
+          originalName: prepared.originalName,
+          previewUrl: nextUrl,
+          status: "checking",
+          progress: 25,
+          message: null,
+          verification: null,
+        };
+      })
+    );
+    void runEvidenceCheck(id, prepared.file, type, desc);
+  }
+
+  function handleRemoveEvidenceFile(id: string) {
+    setStepErr(null);
+    delete verifySeqRef.current[id];
+    setEvidenceItems((prev) => {
+      const target = prev.find((x) => x.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((x) => x.id !== id);
+    });
+  }
+
+  function handleSelectType(nextType: IncidentType) {
+    setType(nextType);
+    if (evidenceItemsRef.current.length > 0 && nextType !== type) {
+      for (const item of evidenceItemsRef.current) {
+        void runEvidenceCheck(item.id, item.file, nextType, desc);
+      }
+    }
+  }
 
   function applyManualDistrict(name: string) {
     setManualDistrict(name);
@@ -218,6 +362,14 @@ export default function ReportEmergencyPage() {
       setStepErr(errLoc || errDesc);
       return;
     }
+    if (evidenceItems.some((i) => i.status === "checking")) {
+      setStepErr("Please wait a moment while uploaded evidence images finish checking.");
+      return;
+    }
+    if (evidenceItems.some((i) => i.status === "rejected")) {
+      setStepErr("Please remove or replace rejected photo(s) in Step 2 before submitting.");
+      return;
+    }
     if (!online && !demo) {
       saveLocalDraft();
       return;
@@ -225,6 +377,7 @@ export default function ReportEmergencyPage() {
     setBusy(true);
     setStepErr(null);
     try {
+      const tokens = evidenceItems.map((i) => i.verification?.evidence_token || "");
       const r = await incidents.submit(
         {
           type,
@@ -238,7 +391,8 @@ export default function ReportEmergencyPage() {
           contact_phone: phone.trim() || undefined,
           people_affected: people ? Number(people) : null,
         },
-        files
+        evidenceItems.map((i) => i.file),
+        tokens.some(Boolean) ? tokens : undefined
       );
       if (r.guest_tracking_code) {
         saveGuestReceipt({
@@ -319,11 +473,13 @@ export default function ReportEmergencyPage() {
   }
 
   function resetWizard() {
+    evidenceItems.forEach((it) => URL.revokeObjectURL(it.previewUrl));
+    verifySeqRef.current = {};
     setDone(null);
     setStep(1);
     setType("flood");
     setSeverity("high");
-    setFiles([]);
+    setEvidenceItems([]);
     setLoc(null);
     setManualDistrict("");
     setDesc("");
@@ -527,7 +683,7 @@ export default function ReportEmergencyPage() {
                     <button
                       type="button"
                       key={t.value}
-                      onClick={() => setType(t.value)}
+                      onClick={() => handleSelectType(t.value)}
                       aria-pressed={type === t.value}
                       className={cn(
                         "flex min-h-[82px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-3 text-center text-sm font-semibold transition",
@@ -574,12 +730,20 @@ export default function ReportEmergencyPage() {
             {step === 2 && (
               <div className="space-y-5">
                 <div>
-                  <h2 className="text-xl font-bold text-ct-text">2. Add a Photograph</h2>
+                  <h2 className="text-xl font-bold text-ct-text">2. Crisis Evidence Photos</h2>
                   <p className="mt-1 text-sm text-ct-muted">
-                    Take a photo with your phone camera or upload one from your device. You can skip this step if no photo is available.
+                    Attach real photos showing the reported {typeLabel(type)?.label.toLowerCase() ?? "emergency"}. You can skip this step if no crisis photo is available.
                   </p>
                 </div>
-                <PhotoPicker files={files} onChange={setFiles} onError={(m) => toast("err", m)} />
+                <PhotoPicker
+                  items={evidenceItems}
+                  maxImages={evidenceLimits.maxImages}
+                  maxBytes={evidenceLimits.maxBytes}
+                  onAddFiles={handleAddEvidenceFiles}
+                  onReplaceFile={handleReplaceEvidenceFile}
+                  onRemove={handleRemoveEvidenceFile}
+                  onError={(m) => toast("err", m)}
+                />
               </div>
             )}
 
@@ -702,7 +866,7 @@ export default function ReportEmergencyPage() {
                   </div>
                   <div className="flex justify-between gap-4 px-4 py-3">
                     <dt className="text-ct-muted">Photographs</dt>
-                    <dd className="font-semibold text-ct-text">{files.length} attached</dd>
+                    <dd className="font-semibold text-ct-text">{evidenceItems.length} attached</dd>
                   </div>
                   <div className="flex justify-between gap-4 px-4 py-3">
                     <dt className="text-ct-muted">Location</dt>
@@ -716,6 +880,47 @@ export default function ReportEmergencyPage() {
                     <dd className="mt-1 whitespace-pre-wrap text-ct-text">{desc.trim()}</dd>
                   </div>
                 </dl>
+
+                {evidenceItems.length > 0 && (
+                  <div className="space-y-2 rounded-2xl border border-ct-border bg-ct-soft/30 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold text-ct-text">Evidence Verification Status</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStepErr(null);
+                          setStep(2);
+                        }}
+                        className="text-xs font-semibold text-[#0b8a99] hover:underline dark:text-[#21C7D9]"
+                      >
+                        Manage photos
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {evidenceItems.map((it) => {
+                        const meta = mediaVerificationBadge(it.status);
+                        return (
+                          <div
+                            key={it.id}
+                            className="flex items-center gap-2.5 rounded-xl border border-ct-border bg-ct-surface p-2 text-xs"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={it.previewUrl} alt={it.originalName} className="h-11 w-11 shrink-0 rounded-lg object-cover" />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-ct-text">{it.originalName}</p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                <Badge tone={meta.tone}>{meta.label}</Badge>
+                              </div>
+                              {it.message && it.status !== "verified" && (
+                                <p className="mt-0.5 line-clamp-2 text-[11px] text-ct-muted">{it.message}</p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -749,7 +954,7 @@ export default function ReportEmergencyPage() {
 
                 {step < 5 ? (
                   <Button type="button" variant="navy" onClick={nextStep}>
-                    {step === 2 && files.length === 0 ? "Skip / Next" : "Next Step"}
+                    {step === 2 && evidenceItems.length === 0 ? "Skip / Next" : "Next Step"}
                     <ArrowRight className="h-4 w-4" />
                   </Button>
                 ) : (
@@ -758,10 +963,15 @@ export default function ReportEmergencyPage() {
                     variant="emergency"
                     size="lg"
                     loading={busy}
+                    disabled={evidenceItems.some((i) => i.status === "checking" || i.status === "rejected")}
                     onClick={submitReport}
                   >
                     <ShieldAlert className="h-5 w-5" />
-                    {online || demo ? "Submit Emergency Report" : "Save Offline Draft"}
+                    {evidenceItems.some((i) => i.status === "checking")
+                      ? "Checking evidence…"
+                      : online || demo
+                        ? "Submit Emergency Report"
+                        : "Save Offline Draft"}
                   </Button>
                 )}
               </div>

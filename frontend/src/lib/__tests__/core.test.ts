@@ -14,9 +14,24 @@ import {
 } from "../server/auth";
 import { geometryBBox, inBalochistan, kmBetween, pointInGeometry, validatePolygon } from "../server/geo";
 import { boundAiPrompt, MAX_AI_PROMPT_CHARS } from "../server/ai";
+import {
+  decideEvidenceOutcome,
+  USER_MSG_AI_UNAVAILABLE,
+  USER_MSG_REJECT_SELFIE,
+  USER_MSG_REJECT_UNRELATED,
+  USER_MSG_UNCLEAR,
+  verifyCrisisEvidenceImage,
+  verifyEvidenceToken,
+} from "../server/evidenceVerification";
+import {
+  ImageValidationError,
+  inspectAndDecodeImage,
+  sanitizeUploadedImage,
+  stripExifMetadata,
+} from "../server/imageSecurity";
 import { cachedPublicJson, invalidateCache, noStoreJson } from "../server/responseCache";
 import { recoverStalePendingIncidents } from "../server/routingAgent";
-import { getStore, type Store } from "../server/store";
+import { computeIncidentEvidenceStatus, getStore, type Store, type StoredMedia } from "../server/store";
 import { hasSubstantialUserData, mergeStoreStates, shouldAbortOverwriteEmptyFallback } from "../server/storeMerge";
 import { NextRequest } from "next/server";
 import {
@@ -717,3 +732,277 @@ test("SEO config preserves exact Google site verification tag, valid JSON-LD, pa
   const rules = Array.isArray(robotsConfig.rules) ? robotsConfig.rules[0] : robotsConfig.rules;
   assert.ok(Array.isArray(rules.disallow) && rules.disallow.includes("/admin") && rules.disallow.includes("/api/"));
 });
+
+function buildMinimalPng(width = 64, height = 64, extraChunks: { type: string; data: Buffer }[] = []): Buffer {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const t = Buffer.from(type, "ascii");
+    const crc = Buffer.alloc(4); // parser checks length + chunk types
+    return Buffer.concat([len, t, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const idat = Buffer.from([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]);
+  return Buffer.concat([
+    sig,
+    chunk("IHDR", ihdr),
+    ...extraChunks.map((c) => chunk(c.type, c.data)),
+    chunk("IDAT", idat),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function buildMinimalJpegWithExif(width = 120, height = 90): Buffer {
+  const soi = Buffer.from([0xff, 0xd8]);
+  const app1Payload = Buffer.from("Exif\0\0GPSLatitude30.1798", "ascii");
+  const app1Len = Buffer.alloc(2);
+  app1Len.writeUInt16BE(app1Payload.length + 2, 0);
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1]), app1Len, app1Payload]);
+
+  const sof0 = Buffer.alloc(13);
+  sof0[0] = 0xff;
+  sof0[1] = 0xc0;
+  sof0.writeUInt16BE(11, 2);
+  sof0[4] = 8;
+  sof0.writeUInt16BE(height, 5);
+  sof0.writeUInt16BE(width, 7);
+  sof0[9] = 1;
+  sof0[10] = 1;
+  sof0[11] = 0x11;
+  sof0[12] = 0;
+
+  const sos = Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22, 0xff, 0xd9]);
+  return Buffer.concat([soi, app1, sof0, sos]);
+}
+
+function buildMinimalWebpWithExif(width = 100, height = 80): Buffer {
+  const vp8xData = Buffer.alloc(10);
+  vp8xData[0] = 0x08; // EXIF bit
+  vp8xData[4] = (width - 1) & 0xff;
+  vp8xData[5] = ((width - 1) >> 8) & 0xff;
+  vp8xData[6] = ((width - 1) >> 16) & 0xff;
+  vp8xData[7] = (height - 1) & 0xff;
+  vp8xData[8] = ((height - 1) >> 8) & 0xff;
+  vp8xData[9] = ((height - 1) >> 16) & 0xff;
+
+  const chunk = (fourcc: string, data: Buffer) => {
+    const hdr = Buffer.alloc(8);
+    hdr.write(fourcc, 0, "ascii");
+    hdr.writeUInt32LE(data.length, 4);
+    const pad = data.length % 2 === 1 ? Buffer.from([0]) : Buffer.alloc(0);
+    return Buffer.concat([hdr, data, pad]);
+  };
+  const body = Buffer.concat([
+    chunk("VP8X", vp8xData),
+    chunk("EXIF", Buffer.from("ExifGPSData", "ascii")),
+    chunk("VP8L", Buffer.from([0x2f, 0x00, 0x00, 0x00, 0x00])),
+  ]);
+  const riff = Buffer.alloc(12);
+  riff.write("RIFF", 0, "ascii");
+  riff.writeUInt32LE(4 + body.length, 4);
+  riff.write("WEBP", 8, "ascii");
+  return Buffer.concat([riff, body]);
+}
+
+test("imageSecurity inspects magic bytes, rejects spoofed text files, and strips EXIF/GPS metadata across JPEG, PNG, WebP", () => {
+  const spoofed = Buffer.from("#!/bin/sh\necho fake photo pretending to be jpg\n", "utf8");
+  assert.throws(() => inspectAndDecodeImage(spoofed), ImageValidationError);
+
+  const jpegWithExif = buildMinimalJpegWithExif(320, 240);
+  const sanitizedJpeg = sanitizeUploadedImage(jpegWithExif);
+  assert.equal(sanitizedJpeg.inspection.format, "jpeg");
+  assert.equal(sanitizedJpeg.inspection.width, 320);
+  assert.equal(sanitizedJpeg.inspection.height, 240);
+  assert.equal(sanitizedJpeg.inspection.hadExif, true);
+  assert.equal(sanitizedJpeg.buffer.includes(Buffer.from("GPSLatitude")), false);
+  assert.equal(inspectAndDecodeImage(sanitizedJpeg.buffer).hadExif, false);
+
+  const pngWithExif = buildMinimalPng(128, 96, [
+    { type: "eXIf", data: Buffer.from("MM\x00*GPSCoords") },
+    { type: "tEXt", data: Buffer.from("Software\0PhoneCam") },
+  ]);
+  const sanitizedPng = sanitizeUploadedImage(pngWithExif);
+  assert.equal(sanitizedPng.inspection.format, "png");
+  assert.equal(sanitizedPng.inspection.hadExif, true);
+  assert.equal(sanitizedPng.buffer.includes(Buffer.from("GPSCoords")), false);
+  assert.equal(sanitizedPng.buffer.includes(Buffer.from("PhoneCam")), false);
+
+  const webpWithExif = buildMinimalWebpWithExif(200, 150);
+  const strippedWebp = stripExifMetadata(webpWithExif, "webp");
+  assert.equal(strippedWebp.includes(Buffer.from("ExifGPSData")), false);
+  assert.equal(inspectAndDecodeImage(strippedWebp).hadExif, false);
+});
+
+test("evidenceVerification handles all 9 required crisis/rejection/review/fallback scenarios plus injured person allowance", async () => {
+  const png = buildMinimalPng(256, 256);
+  const sanitized = sanitizeUploadedImage(png);
+
+  const runCase = (
+    incidentType: Incident["type"],
+    mockPayload: Record<string, unknown> | null,
+    throwErr = false
+  ) =>
+    verifyCrisisEvidenceImage({
+      buffer: sanitized.buffer,
+      inspection: sanitized.inspection,
+      sha256: sanitized.sha256,
+      incidentType,
+      visionOverride: {
+        classify: async () => {
+          if (throwErr) throw new Error("Vision provider offline");
+          return {
+            rawText: JSON.stringify(mockPayload),
+            provider: "groq",
+            model: "meta-llama/llama-4-scout-17b-16e-instruct",
+          };
+        },
+      },
+    });
+
+  // 1. Flood photo -> accepted
+  const flood = await runCase("flood", {
+    classification: "VALID_CRISIS_EVIDENCE",
+    confidence: 0.92,
+    matches_category: true,
+    contains_person: false,
+    reason: "Submerged street and floodwater visible.",
+  });
+  assert.equal(flood.status, "verified");
+  assert.ok(flood.evidence_token);
+
+  // 2. Fire photo -> accepted
+  const fire = await runCase("fire", {
+    classification: "VALID_CRISIS_EVIDENCE",
+    confidence: 0.95,
+    matches_category: true,
+    contains_person: false,
+    reason: "Active flames and thick smoke plume.",
+  });
+  assert.equal(fire.status, "verified");
+
+  // 3. Damaged building -> accepted
+  const building = await runCase("earthquake", {
+    classification: "VALID_CRISIS_EVIDENCE",
+    confidence: 0.88,
+    matches_category: true,
+    contains_person: false,
+    reason: "Collapsed masonry wall and structural cracks.",
+  });
+  assert.equal(building.status, "verified");
+
+  // 4. Selfie -> rejected
+  const selfie = await runCase("flood", {
+    classification: "PERSONAL_SELFIE",
+    confidence: 0.96,
+    matches_category: false,
+    contains_person: true,
+    reason: "Close-up front-camera selfie indoors.",
+  });
+  assert.equal(selfie.status, "rejected");
+  assert.equal(selfie.user_message, USER_MSG_REJECT_SELFIE);
+
+  // 5. Family portrait -> rejected
+  const portrait = await runCase("earthquake", {
+    classification: "PORTRAIT_OR_PERSONAL_PHOTO",
+    confidence: 0.9,
+    matches_category: false,
+    contains_person: true,
+    reason: "Posed family group photo.",
+  });
+  assert.equal(portrait.status, "rejected");
+  assert.equal(portrait.user_message, USER_MSG_REJECT_SELFIE);
+
+  // 6. Food photo -> rejected
+  const food = await runCase("fire", {
+    classification: "UNRELATED_IMAGE",
+    confidence: 0.94,
+    matches_category: false,
+    contains_person: false,
+    reason: "Plate of food on a table.",
+  });
+  assert.equal(food.status, "rejected");
+  assert.equal(food.user_message, USER_MSG_REJECT_UNRELATED);
+
+  // 7. Random landscape -> rejected unless crisis visible
+  const scenic = await runCase("landslide", {
+    classification: "UNRELATED_IMAGE",
+    confidence: 0.89,
+    matches_category: false,
+    contains_person: false,
+    reason: "Calm sunny green valley with no damage.",
+  });
+  assert.equal(scenic.status, "rejected");
+  assert.equal(scenic.user_message, USER_MSG_REJECT_UNRELATED);
+
+  const crisisLandscape = await runCase("landslide", {
+    classification: "VALID_CRISIS_EVIDENCE",
+    confidence: 0.86,
+    matches_category: true,
+    contains_person: false,
+    reason: "Slope failure blocking mountain road.",
+  });
+  assert.equal(crisisLandscape.status, "verified");
+
+  // 8. Unclear photo -> manual review
+  const unclear = await runCase("road_accident", {
+    classification: "UNCLEAR_OR_UNVERIFIABLE",
+    confidence: 0.42,
+    matches_category: false,
+    contains_person: false,
+    reason: "Dark blurry frame cannot confirm accident.",
+  });
+  assert.equal(unclear.status, "requires_admin_review");
+  assert.equal(unclear.user_message, USER_MSG_UNCLEAR);
+
+  // 9. AI unavailable -> pending verification (never auto-accepted!)
+  const unavailable = await runCase("flood", null, true);
+  assert.equal(unavailable.status, "pending_review");
+  assert.equal(unavailable.ai_available, false);
+  assert.equal(unavailable.user_message, USER_MSG_AI_UNAVAILABLE);
+
+  // 10. Person appearing in crisis scene must NOT cause auto-rejection
+  const injuredPerson = decideEvidenceOutcome({
+    classification: "VALID_CRISIS_EVIDENCE",
+    confidence: 0.85,
+    matches_category: true,
+    contains_person: true,
+    ai_available: true,
+    reason: "Injured citizen assisted beside flooded street.",
+  });
+  assert.equal(injuredPerson.status, "verified");
+
+  // Verify evidence token cryptographic binding to SHA-256 and incident category
+  assert.ok(flood.evidence_token);
+  assert.ok(verifyEvidenceToken(flood.evidence_token!, sanitized.sha256, "flood"));
+  assert.equal(verifyEvidenceToken(flood.evidence_token!, sanitized.sha256, "fire"), null);
+  assert.equal(verifyEvidenceToken(flood.evidence_token!, "0".repeat(64), "flood"), null);
+
+  // Aggregate evidence status
+  const baseMedia: StoredMedia = {
+    id: 1,
+    incident_id: 1,
+    content_type: "image/png",
+    sha256: sanitized.sha256,
+    size: sanitized.buffer.length,
+    width: 256,
+    height: 256,
+    data: sanitized.buffer,
+    verification_status: "verified",
+  };
+  assert.equal(computeIncidentEvidenceStatus([]), "none");
+  assert.equal(computeIncidentEvidenceStatus([baseMedia]), "verified");
+  assert.equal(
+    computeIncidentEvidenceStatus([baseMedia, { ...baseMedia, id: 2, verification_status: "requires_admin_review" }]),
+    "requires_review"
+  );
+  assert.equal(
+    computeIncidentEvidenceStatus([{ ...baseMedia, verification_status: "pending_review" }]),
+    "pending_review"
+  );
+});
+

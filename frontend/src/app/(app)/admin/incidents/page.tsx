@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { Archive, CheckCircle2, Clock, ExternalLink, Flag, Inbox, MapPin, ShieldCheck, Trash2, Truck, XCircle } from "lucide-react";
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, StatCard, Textarea, useToast } from "@/components/ui";
-import { EvidencePhoto } from "@/components/incidents/Photos";
+import { EvidencePhoto, mediaVerificationBadge } from "@/components/incidents/Photos";
 import { fmtDate, useAsync } from "@/lib/hooks";
-import { incidents } from "@/lib/services";
+import { adminEvidence, incidents } from "@/lib/services";
 import { INCIDENT_TYPES, SEVERITY, STATUS_LABEL, type Incident, type IncidentStatus } from "@/lib/types";
 import { slicePage } from "@/lib/utils/perf";
 
@@ -58,6 +58,40 @@ export default function AdminIncidents() {
       list.reload();
       allInc.reload();
       stats.reload();
+    } catch (e) {
+      toast("err", (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decideMedia(mediaId: number, decision: "approved" | "rejected") {
+    if (!sel) return;
+    setBusy(true);
+    try {
+      const res = await adminEvidence.decide(sel.id, mediaId, { decision, note: note.trim() || undefined });
+      toast("ok", `Evidence photo #${mediaId} ${decision}`);
+      setSel((prev) =>
+        prev
+          ? {
+              ...prev,
+              evidence_status: res.evidence_status,
+              media: prev.media?.map((m) =>
+                m.id === mediaId
+                  ? {
+                      ...m,
+                      verification_status: res.media.verification_status,
+                      admin_decision: res.media.admin_decision,
+                      admin_decision_by_name: res.media.admin_decision_by_name,
+                      admin_decision_at: res.media.admin_decision_at,
+                      admin_decision_note: res.media.admin_decision_note,
+                    }
+                  : m
+              ),
+            }
+          : null
+      );
+      list.reload();
     } catch (e) {
       toast("err", (e as Error).message);
     } finally {
@@ -233,10 +267,55 @@ export default function AdminIncidents() {
               </div>
             </dl>
             {sel.media?.length ? (
-              <div className="grid grid-cols-4 gap-2">
-                {sel.media.map((m) => (
-                  <EvidencePhoto key={m.id} incident={sel} media={m} onOpen={setZoom} />
-                ))}
+              <div className="space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Uploaded Evidence ({sel.media.length})
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {sel.media.map((m) => {
+                    const badge = mediaVerificationBadge(m.verification_status);
+                    return (
+                      <div key={m.id} className="flex gap-3 rounded-xl border border-line bg-ink-900 p-2.5 text-xs">
+                        <div className="w-24 shrink-0">
+                          <EvidencePhoto incident={sel} media={m} onOpen={setZoom} showStatusBadge={false} />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone={badge.tone}>{badge.label}</Badge>
+                            {m.exif_stripped && <Badge tone="green">EXIF stripped</Badge>}
+                          </div>
+                          {m.ai_classification && (
+                            <p className="text-slate-300">
+                              AI: <span className="font-semibold">{m.ai_classification}</span>
+                              {m.ai_confidence !== null && m.ai_confidence !== undefined
+                                ? ` (${Math.round(m.ai_confidence * 100)}%)`
+                                : ""}
+                            </p>
+                          )}
+                          {m.ai_reason && <p className="line-clamp-2 text-slate-400">{m.ai_reason}</p>}
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => decideMedia(m.id, "approved")}
+                            >
+                              Approve
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={busy}
+                              onClick={() => decideMedia(m.id, "rejected")}
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             ) : (
               <p className="text-xs text-amber-300">No photo evidence attached — verify by another source (call the reporter, local officials).</p>

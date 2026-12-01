@@ -168,6 +168,7 @@ const g = globalThis as unknown as {
   __ctIncHits?: Map<string | number, number[]>;
   __ctFlagHits?: Map<string | number, number[]>;
   __ctTrackHits?: Map<string, number[]>;
+  __ctEvidenceHits?: Map<string | number, number[]>;
 };
 
 const loginFails: Map<string, number[]> = (g.__ctLoginFails ??= new Map());
@@ -175,6 +176,7 @@ const aiHits: Map<string | number, number[]> = (g.__ctAiHits ??= new Map());
 const incHits: Map<string | number, number[]> = (g.__ctIncHits ??= new Map());
 const flagHits: Map<string | number, number[]> = (g.__ctFlagHits ??= new Map());
 const trackHits: Map<string, number[]> = (g.__ctTrackHits ??= new Map());
+const evidenceHits: Map<string | number, number[]> = (g.__ctEvidenceHits ??= new Map());
 
 export function loginBlocked(ip: string, email: string): boolean {
   const key = `${ip}|${email.trim().toLowerCase()}`;
@@ -242,5 +244,17 @@ export function trackRateOk(ip: string): boolean {
   }
   arr.push(Date.now());
   trackHits.set(ip, arr);
+  return true;
+}
+
+export function evidenceVerifyRateOk(key: string | number): boolean {
+  const cutoff = Date.now() - 15 * 60_000;
+  const arr = (evidenceHits.get(key) ?? []).filter((t) => t > cutoff);
+  if (arr.length >= 25) {
+    evidenceHits.set(key, arr);
+    return false;
+  }
+  arr.push(Date.now());
+  evidenceHits.set(key, arr);
   return true;
 }

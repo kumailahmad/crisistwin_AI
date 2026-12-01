@@ -26,6 +26,8 @@ import type {
   District,
   EscalationLog,
   EscalationRule,
+  EvidenceClassification,
+  EvidenceVerificationStatus,
   Incident,
   IncidentAssignment,
   IncidentSeverity,
@@ -78,6 +80,33 @@ export interface StoredMedia {
   width: number;
   height: number;
   data: Buffer;
+  verification_status?: EvidenceVerificationStatus;
+  ai_classification?: EvidenceClassification | null;
+  ai_confidence?: number | null;
+  ai_matches_category?: boolean | null;
+  ai_reason?: string | null;
+  ai_provider?: string | null;
+  ai_model?: string | null;
+  exif_stripped?: boolean;
+  had_exif?: boolean;
+  admin_decision?: "approved" | "rejected" | null;
+  admin_decision_by?: number | null;
+  admin_decision_by_name?: string | null;
+  admin_decision_at?: string | null;
+  admin_decision_note?: string | null;
+  created_at?: string;
+}
+
+export function computeIncidentEvidenceStatus(
+  media: StoredMedia[]
+): Incident["evidence_status"] {
+  if (!media || media.length === 0) return "none";
+  const statuses = media.map((m) => m.verification_status ?? "pending_review");
+  if (statuses.some((s) => s === "requires_admin_review")) return "requires_review";
+  if (statuses.some((s) => s === "pending_review" || s === "checking")) return "pending_review";
+  if (statuses.every((s) => s === "rejected" || s === "admin_rejected")) return "rejected";
+  if (statuses.some((s) => s === "verified" || s === "admin_approved")) return "verified";
+  return "pending_review";
 }
 
 export interface StoredIncident extends Incident {
@@ -87,6 +116,7 @@ export interface StoredIncident extends Incident {
   reviewed_by: number | null;
   flagged_by: number[];
   media_blobs: StoredMedia[];
+  evidence_status?: Incident["evidence_status"];
   workflow_status?: WorkflowStatus;
   ai_analysis_status?: "pending" | "processing" | "completed" | "failed" | "skipped";
   ai_recommended_category?: IncidentType | null;

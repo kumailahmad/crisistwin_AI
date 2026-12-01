@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bot,
   Building2,
+  Camera,
   CloudRain,
   Database,
   FileClock,
@@ -23,6 +24,7 @@ import { cn } from "@/lib/cn";
 const TABS = [
   { href: "/admin", label: "Overview", icon: LayoutGrid },
   { href: "/admin/incidents", label: "Incidents", icon: Megaphone },
+  { href: "/admin/evidence", label: "Evidence Verification", icon: Camera },
   { href: "/admin/departments", label: "Department & Agent Manager", icon: Building2 },
   { href: "/admin/alerts", label: "Alerts", icon: ShieldAlert },
   { href: "/admin/resources", label: "Resources", icon: Siren },
