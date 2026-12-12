@@ -25,7 +25,9 @@ import {
   type StoredNotificationIntegration,
 } from "./store";
 import { redactDbError, validateHttpsExternalUrl } from "./supabaseDb";
+import type { SyncScope } from "./supabaseDb";
 import type {
+  AgentExecutionLog,
   Department,
   IncidentAssignment,
   IncidentSeverity,
@@ -33,6 +35,7 @@ import type {
   NotificationChannelType,
   NotificationIntegration,
   NotificationLog,
+  RoutingRecommendation,
 } from "@/lib/types";
 
 
@@ -185,7 +188,7 @@ export interface DepartmentDispatchPayload {
   category: string;
   severity: string;
   district: string;
-  coordinates: { latitude: number; longitude: number };
+  coordinates: { latitude: number; longitude: number } | null;
   map_link: string;
   dashboard_link: string;
   description: string;
@@ -201,7 +204,10 @@ export function buildPrivacySafeDispatchPayload(
   effectiveSeverity: IncidentSeverity
 ): DepartmentDispatchPayload {
   const origin = appBaseUrl();
-  const mapPath = `/map?lat=${inc.latitude}&lon=${inc.longitude}&code=${encodeURIComponent(inc.code)}`;
+  const mapPath =
+    inc.latitude !== null && inc.longitude !== null
+      ? `/map?lat=${inc.latitude}&lon=${inc.longitude}&code=${encodeURIComponent(inc.code)}`
+      : `/map?code=${encodeURIComponent(inc.code)}`;
   const deptPath = "/department";
   return {
     event_type: eventType,
@@ -209,7 +215,7 @@ export function buildPrivacySafeDispatchPayload(
     category: inc.type,
     severity: effectiveSeverity,
     district: inc.district_name || inc.place_text || "Balochistan",
-    coordinates: { latitude: inc.latitude, longitude: inc.longitude },
+    coordinates: inc.latitude !== null && inc.longitude !== null ? { latitude: inc.latitude, longitude: inc.longitude } : null,
     map_link: origin ? `${origin}${mapPath}` : mapPath,
     dashboard_link: origin ? `${origin}${deptPath}` : deptPath,
     description: inc.description,
@@ -286,7 +292,7 @@ async function deliverViaIntegration(
             `Category: ${payload.category}`,
             `Severity: ${payload.severity}`,
             `District: ${payload.district}`,
-            `Coordinates: ${payload.coordinates.latitude}, ${payload.coordinates.longitude}`,
+            `Coordinates: ${payload.coordinates ? `${payload.coordinates.latitude}, ${payload.coordinates.longitude}` : "Location pending (not yet confirmed)"}`,
             `Map: ${payload.map_link}`,
             `Description: ${payload.description}`,
             payload.ai_image_summary ? `AI Image Analysis: ${payload.ai_image_summary}` : "",
@@ -629,238 +635,154 @@ export function recoverStaleProcessingIncidents(store: Store, staleMs = 60_000, 
   return recovered;
 }
 
-/**
- * Centralized Incident Intelligence & Routing Agent.
- * Idempotent per incident processing cycle; AI only recommends classification while deterministic rules assign departments.
- */
-export async function runIncidentIntelligencePipeline(
+export type PipelineOutcome =
+  | { status: "completed"; workflow: string; note: string }
+  | { status: "skipped"; reason: string }
+  | { status: "busy" }
+  | { status: "ai_unavailable"; error: string }
+  | { status: "ai_failed"; error: string; retryable: boolean };
+
+export interface PipelineOptions {
+  forceReprocess?: boolean;
+  /** Skip the per-incident lock check (the job queue already holds a claim). */
+  ignoreLock?: boolean;
+  engine?: IntelligenceEngine;
+  /** Persist after the run. The job worker persists itself, so it passes false. */
+  persist?: boolean;
+  /** Only the last attempt of a job alerts admins about AI failure, to avoid repeated alerts. */
+  finalAttempt?: boolean;
+  now?: () => Date;
+}
+
+function pushExecutionLog(
   store: Store,
-  incidentId: number,
-  opts: { forceReprocess?: boolean } = {}
-): Promise<void> {
-  recoverStaleProcessingIncidents(store);
-  const inc = store.incidents.find((i) => i.id === incidentId);
-  if (!inc) return;
+  inc: StoredIncident,
+  entry: Omit<AgentExecutionLog, "id" | "incident_id" | "incident_code" | "created_at">
+) {
+  store.agentExecutionLogs.unshift({
+    id: store.nextId.agentExecutionLog++,
+    incident_id: inc.id,
+    incident_code: inc.code,
+    created_at: new Date().toISOString(),
+    ...entry,
+  });
+  if (store.agentExecutionLogs.length > 300) store.agentExecutionLogs.length = 300;
+}
 
-  // Idempotency guard against concurrent duplicate runs
-  const nowMs = Date.now();
-  if (!opts.forceReprocess && inc.processing_lock_at && nowMs - inc.processing_lock_at < 30_000) {
-    return;
-  }
-  if (!opts.forceReprocess && store.incidentAssignments.some((a) => a.incident_id === inc.id && a.status !== "rejected")) {
-    return;
-  }
-
-  inc.processing_lock_at = nowMs;
-  const startMs = Date.now();
-  const cfg = store.agentConfig;
-  const idempotencyKey = `inc:${inc.id}:${opts.forceReprocess ? nowMs : "initial"}`;
-
-  // Ensure district boundary resolution is populated
-  if (!inc.district_id) {
-    for (const b of store.boundaries.values()) {
-      if (pointInGeometry(inc.latitude, inc.longitude, b.geometry)) {
-        inc.district_id = b.district_id;
-        inc.district_name = store.districts.find((d) => d.id === b.district_id)?.name ?? null;
-        break;
-      }
+/** Resolve the district from validated coordinates only. Never guesses from text. */
+export function resolveDistrictFromCoordinates(store: Store, inc: StoredIncident): void {
+  if (inc.district_id || inc.latitude === null || inc.longitude === null) return;
+  for (const b of store.boundaries.values()) {
+    if (pointInGeometry(inc.latitude, inc.longitude, b.geometry)) {
+      inc.district_id = b.district_id;
+      inc.district_name = store.districts.find((d) => d.id === b.district_id)?.name ?? null;
+      return;
     }
   }
+}
 
-  if (!cfg.enabled) {
-    inc.ai_analysis_status = "skipped";
-    inc.workflow_status = "awaiting_verification";
-    store.agentExecutionLogs.unshift({
-      id: store.nextId.agentExecutionLog++,
-      incident_id: inc.id,
-      incident_code: inc.code,
-      idempotency_key: idempotencyKey,
-      status: "skipped",
-      provider: null,
-      model: null,
-      recommended_category: null,
-      recommended_severity: null,
-      confidence: null,
-      image_summary: null,
-      matched_rule_id: null,
-      matched_rule_name: null,
-      assigned_department_id: null,
-      assigned_department_name: null,
-      duration_ms: Date.now() - startMs,
-      error_message: "AI Routing Agent is currently disabled in Agent Settings.",
-      created_at: new Date().toISOString(),
-    });
-    if (store.agentExecutionLogs.length > 300) store.agentExecutionLogs.length = 300;
-    inc.processing_lock_at = null;
-    await saveStoreAsync(store, { scopes: ["incidents", "agent"] });
-    return;
-  }
-
-  inc.ai_analysis_status = "processing";
-  inc.workflow_status = "ai_processing";
-
-  let imageSummary = "";
-  let recommendedCategory: IncidentType = inc.type;
-  let recommendedSeverity: IncidentSeverity = inc.severity;
-  let confidence: number | null = null;
-  let reasoning: string | null = null;
-  let aiFailedError: string | null = null;
-  let usedProvider: string | null = null;
-  let usedModel: string | null = null;
-
-  const engine = getIntelligenceEngine();
-  if (!engine.isAvailable("text", overridesFromAiConfig(store.aiConfig))) {
-    aiFailedError = "No AI provider is configured; placed in human review queue.";
-    inc.ai_analysis_status = "failed";
-  } else {
-    const analysis = await analyzeIncidentEvidence(store, inc, {
-      analyzeImages: cfg.analyze_images_with_vision,
-      confidenceThreshold: cfg.confidence_threshold,
-      visionModel: cfg.vision_model,
-      textModel: cfg.classification_model,
-    });
-    const { fused } = analysis;
-    usedProvider = analysis.providers.join(",") || null;
-    usedModel = analysis.models.join(",") || null;
-    imageSummary = analysis.images.map((img) => img.description).filter(Boolean).join(" ").slice(0, 500);
-    if (analysis.text || analysis.images.length) {
-      recommendedCategory = fused.suggested_type;
-      recommendedSeverity = fused.suggested_severity;
-      // Confidence comes only from a model; when no model produced one it stays null.
-      confidence = fused.ai_confidence;
-      reasoning = [analysis.text?.summary, ...fused.conflicts].filter(Boolean).join(" ").slice(0, 600) || null;
-      inc.ai_analysis_status = "completed";
-    } else {
-      inc.ai_analysis_status = "failed";
-    }
-    if (analysis.errors.length) aiFailedError = analysis.errors.join("; ").slice(0, 500);
-    inc.ai_assessment = {
-      fused,
-      location: analysis.location,
-      text: analysis.text,
-      images: analysis.images,
-      errors: analysis.errors,
-      analyzed_at: new Date().toISOString(),
-    };
-  }
-
-  inc.ai_recommended_category = recommendedCategory;
-  inc.ai_recommended_severity = recommendedSeverity;
-  inc.ai_confidence = confidence;
-  inc.ai_image_summary = imageSummary || null;
-  inc.ai_reasoning = reasoning;
-  inc.ai_processed_at = new Date().toISOString();
-
-  // If AI failed or human verification is explicitly required before auto-routing
-  if (inc.ai_analysis_status === "failed" || cfg.require_human_verification || !cfg.auto_assign) {
-    inc.workflow_status = "awaiting_verification";
-    if (inc.ai_analysis_status === "failed" && cfg.notify_admin_on_ai_failure) {
-      notifyAdmins(store, {
-        kind: "system",
-        title: `AI analysis requires review for ${inc.code}`,
-        body: `${aiFailedError || "Low confidence / verification required"}. Report preserved in review queue.`,
-        link: "/admin/departments?tab=monitoring",
-      });
-    }
-    store.agentExecutionLogs.unshift({
-      id: store.nextId.agentExecutionLog++,
-      incident_id: inc.id,
-      incident_code: inc.code,
-      idempotency_key: idempotencyKey,
-      status: inc.ai_analysis_status === "failed" ? "failed" : "completed",
-      provider: usedProvider,
-      model: usedModel,
-      recommended_category: recommendedCategory,
-      recommended_severity: recommendedSeverity,
-      confidence,
-      image_summary: imageSummary || null,
-      matched_rule_id: null,
-      matched_rule_name: null,
-      assigned_department_id: null,
-      assigned_department_name: null,
-      duration_ms: Date.now() - startMs,
-      error_message: aiFailedError,
-      created_at: new Date().toISOString(),
-    });
-    if (store.agentExecutionLogs.length > 300) store.agentExecutionLogs.length = 300;
-    inc.processing_lock_at = null;
-    await saveStoreAsync(store, { scopes: ["incidents", "notifications", "agent"] });
-    return;
-  }
-
-  // Deterministic rule evaluation using AI-recommended values when confidence >= threshold, else citizen-submitted values
-  const useAi = confidence !== null && confidence >= cfg.confidence_threshold;
-  const effectiveCategory = useAi ? recommendedCategory : inc.type;
-  const effectiveSeverity = useAi ? recommendedSeverity : inc.severity;
-
+/**
+ * Ask the deterministic routing rules which department should handle the report. This is a
+ * recommendation only: nothing is dispatched here. AI classification is used only when its
+ * confidence clears the configured threshold; otherwise the reporter's own category is used.
+ */
+export function computeRoutingRecommendation(store: Store, inc: StoredIncident): RoutingRecommendation {
+  const threshold = store.agentConfig.confidence_threshold;
+  const useAi =
+    inc.ai_analysis_status === "completed" &&
+    inc.ai_confidence !== null &&
+    inc.ai_confidence !== undefined &&
+    inc.ai_confidence >= threshold;
+  const category = useAi && inc.ai_recommended_category ? inc.ai_recommended_category : inc.type;
+  const severity = useAi && inc.ai_recommended_severity ? inc.ai_recommended_severity : inc.severity;
   const decision = evaluateRoutingRules(
     {
-      category: effectiveCategory,
+      category,
       district_id: inc.district_id,
-      severity: effectiveSeverity,
+      severity,
       people_affected: inc.people_affected ?? null,
       photo_count: inc.media_blobs.length,
       description: inc.description,
-      ai_summary: imageSummary,
+      ai_summary: inc.ai_image_summary ?? "",
     },
     store.routingRules,
     store.departments
   );
+  const matched = decision.matched && decision.department && decision.rule;
+  return {
+    department_id: matched ? decision.department!.id : null,
+    department_name: matched ? decision.department!.name : null,
+    backup_department_id: matched ? decision.backup_department?.id ?? null : null,
+    rule_id: matched ? decision.rule!.id : null,
+    rule_name: matched ? decision.rule!.name : null,
+    priority: decision.effective_priority,
+    basis: useAi ? "ai_classification" : "reporter_classification",
+    reasons: matched ? decision.reasons : ["No active routing rule matched. A coordinator must assign this report."],
+    evaluated_at: new Date().toISOString(),
+  };
+}
 
-  const nowIso = new Date().toISOString();
-  if (!decision.matched || !decision.department || !decision.rule) {
-    inc.workflow_status = "unassigned";
-    if (cfg.notify_admin_on_unassigned) {
-      notifyAdmins(store, {
-        kind: "incident",
-        title: `Unassigned emergency report ${inc.code}`,
-        body: `No active routing rule matched ${effectiveCategory} (${effectiveSeverity})${inc.district_name ? ` in ${inc.district_name}` : ""}.`,
-        link: "/admin/departments?tab=monitoring",
-      });
-    }
-    store.agentExecutionLogs.unshift({
-      id: store.nextId.agentExecutionLog++,
-      incident_id: inc.id,
-      incident_code: inc.code,
-      idempotency_key: idempotencyKey,
-      status: "unassigned",
-      provider: usedProvider,
-      model: usedModel,
-      recommended_category: recommendedCategory,
-      recommended_severity: recommendedSeverity,
-      confidence,
-      image_summary: imageSummary || null,
-      matched_rule_id: null,
-      matched_rule_name: null,
-      assigned_department_id: null,
-      assigned_department_name: null,
-      duration_ms: Date.now() - startMs,
-      error_message: "No matching routing rule found.",
-      created_at: nowIso,
-    });
-    if (store.agentExecutionLogs.length > 300) store.agentExecutionLogs.length = 300;
-    inc.processing_lock_at = null;
-    await saveStoreAsync(store, { scopes: ["incidents", "notifications", "agent"] });
-    return;
+/**
+ * Reasons the report must wait for a person even when auto-assignment is switched on.
+ * Auto-dispatch is only allowed for clear, located, non-duplicate reports.
+ */
+export function autoRouteBlockers(store: Store, inc: StoredIncident): string[] {
+  const cfg = store.agentConfig;
+  const blockers: string[] = [];
+  if (!cfg.auto_assign) blockers.push("Auto-assignment is switched off.");
+  if (cfg.require_human_verification) blockers.push("Human verification is required before dispatch.");
+  if (inc.ai_analysis_status !== "completed") blockers.push("AI analysis did not complete.");
+  if (inc.ai_confidence === null || inc.ai_confidence === undefined || inc.ai_confidence < cfg.confidence_threshold) {
+    blockers.push("AI confidence is below the configured threshold.");
   }
+  if (inc.location_status === "pending" || inc.latitude === null) blockers.push("Location is pending.");
+  const fused = inc.ai_assessment?.fused;
+  if (fused?.possible_duplicates?.length) blockers.push("Possible duplicate of an earlier report.");
+  if (fused?.conflicts?.length) blockers.push("Evidence has conflicts.");
+  if (inc.media_blobs.length > 0 && fused && fused.crisis_images === 0) {
+    blockers.push("No uploaded photo was recognised as crisis evidence.");
+  }
+  if (!inc.routing_recommendation?.department_id) blockers.push("No routing rule matched.");
+  return blockers;
+}
 
-  const dept = decision.department;
+/**
+ * Create the department assignment and send notifications through configured integrations.
+ * Used by auto-routing and by an administrator approving a report.
+ */
+export async function assignIncidentToDepartment(
+  store: Store,
+  inc: StoredIncident,
+  dept: Department,
+  opts: {
+    actorId: number | null;
+    byRole: "agent" | "admin";
+    ruleId: number | null;
+    ruleName: string | null;
+    backupDepartmentId: number | null;
+    priority: IncidentSeverity;
+    escalationMinutes: number | null;
+    note: string;
+    sendNotification: boolean;
+  }
+): Promise<IncidentAssignment> {
+  const nowIso = new Date().toISOString();
   const assignment: IncidentAssignment = {
     id: store.nextId.assignment++,
     incident_id: inc.id,
     incident_code: inc.code,
-    incident_type: effectiveCategory,
+    incident_type: inc.type,
     district_id: inc.district_id,
     district_name: inc.district_name,
     department_id: dept.id,
     department_name: dept.name,
-    backup_department_id: decision.backup_department?.id ?? null,
-    routing_rule_id: decision.rule.id,
-    routing_rule_name: decision.rule.name,
+    backup_department_id: opts.backupDepartmentId,
+    routing_rule_id: opts.ruleId,
+    routing_rule_name: opts.ruleName,
     status: "assigned",
-    priority: decision.effective_priority,
+    priority: opts.priority,
     assigned_personnel: null,
-    escalation_minutes: decision.escalation_minutes,
+    escalation_minutes: opts.escalationMinutes,
     escalated: false,
     escalation_level: 0,
     last_escalated_at: null,
@@ -878,69 +800,219 @@ export async function runIncidentIntelligencePipeline(
   inc.assigned_department_name = dept.name;
   inc.history = [
     ...(inc.history ?? []),
-    {
-      status: "response_assigned",
-      by_role: "agent",
-      note: `Auto-assigned to ${dept.name} via rule "${decision.rule.name}" (${decision.reasons.join(", ") || "rule match"}).`,
-      assigned_team: dept.name,
-      at: nowIso,
-    },
+    { status: "response_assigned", by_role: opts.byRole, note: opts.note, assigned_team: dept.name, at: nowIso },
   ];
-  addAudit(store, null, "auto_assign", "incident_assignment", assignment.id, {
+  addAudit(store, opts.actorId, opts.byRole === "agent" ? "auto_assign" : "approve_assign", "incident_assignment", assignment.id, {
     incident_code: inc.code,
     department_id: dept.id,
-    rule_id: decision.rule.id,
+    rule_id: opts.ruleId,
   });
-
-  if (decision.send_notification) {
+  if (opts.sendNotification) {
     await dispatchDepartmentNotifications(store, inc, dept, assignment, "incident_assigned");
   }
+  invalidateCache("incidents_public");
+  return assignment;
+}
 
-  store.agentExecutionLogs.unshift({
-    id: store.nextId.agentExecutionLog++,
-    incident_id: inc.id,
-    incident_code: inc.code,
+/**
+ * Incident intelligence pipeline. AI only recommends a category, severity and department;
+ * deterministic rules pick the department, and dispatch happens automatically only when the
+ * administrator has allowed it and the report has no blockers. Otherwise the report waits in
+ * the human review queue marked AI-analyzed but unverified.
+ */
+export async function runIncidentIntelligencePipeline(
+  store: Store,
+  incidentId: number,
+  opts: PipelineOptions = {}
+): Promise<PipelineOutcome> {
+  recoverStaleProcessingIncidents(store);
+  const persist = opts.persist ?? true;
+  const save = async (scopes: SyncScope[]) => {
+    if (persist) await saveStoreAsync(store, { scopes });
+  };
+  const inc = store.incidents.find((i) => i.id === incidentId);
+  if (!inc) return { status: "skipped", reason: "Report no longer exists." };
+
+  const nowMs = Date.now();
+  if (!opts.forceReprocess && !opts.ignoreLock && inc.processing_lock_at && nowMs - inc.processing_lock_at < 30_000) {
+    return { status: "busy" };
+  }
+  if (!opts.forceReprocess && store.incidentAssignments.some((a) => a.incident_id === inc.id && a.status !== "rejected")) {
+    return { status: "skipped", reason: "Report is already assigned to a department." };
+  }
+  if (inc.status === "rejected") return { status: "skipped", reason: "Report was rejected by an administrator." };
+
+  inc.processing_lock_at = nowMs;
+  const startMs = Date.now();
+  const cfg = store.agentConfig;
+  const idempotencyKey = `inc:${inc.id}:${opts.forceReprocess ? nowMs : "initial"}`;
+  resolveDistrictFromCoordinates(store, inc);
+  if (!inc.verification_state) inc.verification_state = "unverified";
+
+  if (!cfg.enabled) {
+    inc.ai_analysis_status = "skipped";
+    inc.workflow_status = "awaiting_verification";
+    inc.routing_recommendation = computeRoutingRecommendation(store, inc);
+    pushExecutionLog(store, inc, {
+      idempotency_key: idempotencyKey,
+      status: "skipped",
+      provider: null,
+      model: null,
+      recommended_category: null,
+      recommended_severity: null,
+      confidence: null,
+      image_summary: null,
+      matched_rule_id: null,
+      matched_rule_name: null,
+      assigned_department_id: null,
+      assigned_department_name: null,
+      duration_ms: Date.now() - startMs,
+      error_message: "AI processing is switched off in the AI Control Center.",
+    });
+    inc.processing_lock_at = null;
+    await save(["incidents", "agent"]);
+    return { status: "skipped", reason: "AI processing is switched off." };
+  }
+
+  inc.ai_analysis_status = "processing";
+  inc.workflow_status = "ai_processing";
+
+  const engine = opts.engine ?? getIntelligenceEngine();
+  let usedProvider: string | null = null;
+  let usedModel: string | null = null;
+  let failure: { error: string; retryable: boolean; unavailable: boolean } | null = null;
+  let imageSummary = "";
+
+  if (!engine.isAvailable("text", overridesFromAiConfig(store.aiConfig))) {
+    failure = { error: "No AI provider is configured. The report is waiting for human review.", retryable: false, unavailable: true };
+  } else {
+    const analysis = await analyzeIncidentEvidence(
+      store,
+      inc,
+      {
+        analyzeImages: cfg.analyze_images_with_vision,
+        confidenceThreshold: cfg.confidence_threshold,
+        visionModel: cfg.vision_model,
+        textModel: cfg.classification_model,
+      },
+      engine
+    );
+    const { fused } = analysis;
+    usedProvider = analysis.providers.join(",") || null;
+    usedModel = analysis.models.join(",") || null;
+    imageSummary = analysis.images.map((img) => img.description).filter(Boolean).join(" ").slice(0, 500);
+    inc.ai_assessment = {
+      fused,
+      location: analysis.location,
+      text: analysis.text,
+      images: analysis.images,
+      errors: analysis.errors,
+      analyzed_at: new Date().toISOString(),
+    };
+    if (analysis.text || analysis.images.length) {
+      inc.ai_analysis_status = "completed";
+      inc.ai_recommended_category = fused.suggested_type;
+      inc.ai_recommended_severity = fused.suggested_severity;
+      // Confidence comes only from a model; when no model produced one it stays null.
+      inc.ai_confidence = fused.ai_confidence;
+      inc.ai_reasoning = [analysis.text?.summary, ...fused.conflicts].filter(Boolean).join(" ").slice(0, 600) || null;
+      inc.verification_state = inc.verification_state === "unverified" ? "ai_analyzed" : inc.verification_state;
+    } else {
+      failure = {
+        error: analysis.errors.join("; ").slice(0, 500) || "AI providers returned no usable analysis.",
+        retryable: true,
+        unavailable: false,
+      };
+    }
+  }
+
+  inc.ai_image_summary = imageSummary || null;
+  inc.ai_processed_at = new Date().toISOString();
+  if (failure) {
+    inc.ai_analysis_status = "failed";
+    inc.ai_confidence = null;
+  }
+  inc.routing_recommendation = computeRoutingRecommendation(store, inc);
+  const rec = inc.routing_recommendation;
+  const blockers = autoRouteBlockers(store, inc);
+
+  const baseLog = {
     idempotency_key: idempotencyKey,
-    status: "completed",
     provider: usedProvider,
     model: usedModel,
-    recommended_category: recommendedCategory,
-    recommended_severity: recommendedSeverity,
-    confidence,
+    recommended_category: inc.ai_recommended_category ?? null,
+    recommended_severity: inc.ai_recommended_severity ?? null,
+    confidence: inc.ai_confidence ?? null,
     image_summary: imageSummary || null,
-    matched_rule_id: decision.rule.id,
-    matched_rule_name: decision.rule.name,
+    matched_rule_id: rec.rule_id,
+    matched_rule_name: rec.rule_name,
+  };
+
+  if (blockers.length > 0) {
+    inc.workflow_status = rec.department_id ? "awaiting_verification" : "unassigned";
+    const finalFailure = failure && (opts.finalAttempt ?? true);
+    if (finalFailure && cfg.notify_admin_on_ai_failure) {
+      notifyAdmins(store, {
+        kind: "system",
+        title: `AI analysis failed for ${inc.code}`,
+        body: `${failure!.error} The report is in the human review queue.`,
+        link: "/admin/incidents",
+      });
+    } else if (!failure && !rec.department_id && cfg.notify_admin_on_unassigned) {
+      notifyAdmins(store, {
+        kind: "incident",
+        title: `No department matched ${inc.code}`,
+        body: `No active routing rule matched ${inc.type.replace(/_/g, " ")}${inc.district_name ? ` in ${inc.district_name}` : ""}. Assign it manually.`,
+        link: "/admin/incidents",
+      });
+    }
+    pushExecutionLog(store, inc, {
+      ...baseLog,
+      status: failure ? "failed" : rec.department_id ? "completed" : "unassigned",
+      assigned_department_id: null,
+      assigned_department_name: null,
+      duration_ms: Date.now() - startMs,
+      error_message: failure ? failure.error : `Waiting for human review: ${blockers.join(" ")}`.slice(0, 500),
+    });
+    inc.processing_lock_at = null;
+    await save(["incidents", "notifications", "agent"]);
+    if (failure) {
+      return failure.unavailable
+        ? { status: "ai_unavailable", error: failure.error }
+        : { status: "ai_failed", error: failure.error, retryable: failure.retryable };
+    }
+    return {
+      status: "completed",
+      workflow: inc.workflow_status,
+      note: rec.department_id ? `Suggested ${rec.department_name}; waiting for human review.` : "No department matched; waiting for human review.",
+    };
+  }
+
+  // All checks passed and the administrator allowed auto-assignment.
+  const dept = store.departments.find((d) => d.id === rec.department_id && d.is_active)!;
+  const rule = store.routingRules.find((r) => r.id === rec.rule_id) ?? null;
+  await assignIncidentToDepartment(store, inc, dept, {
+    actorId: null,
+    byRole: "agent",
+    ruleId: rec.rule_id,
+    ruleName: rec.rule_name,
+    backupDepartmentId: rec.backup_department_id,
+    priority: (rec.priority as IncidentSeverity) ?? inc.severity,
+    escalationMinutes: rule?.escalation_minutes ?? null,
+    note: `Auto-assigned to ${dept.name} via rule "${rec.rule_name}" (${rec.reasons.join(", ") || "rule match"}). Not yet verified by a person.`,
+    sendNotification: rule?.send_notification ?? true,
+  });
+  pushExecutionLog(store, inc, {
+    ...baseLog,
+    status: "completed",
     assigned_department_id: dept.id,
     assigned_department_name: dept.name,
     duration_ms: Date.now() - startMs,
     error_message: null,
-    created_at: nowIso,
   });
-  if (store.agentExecutionLogs.length > 300) store.agentExecutionLogs.length = 300;
   inc.processing_lock_at = null;
-  invalidateCache("incidents_public");
-  await saveStoreAsync(store, {
-    scopes: ["incidents", "assignments", "notifications", "integrations", "agent", "audit"],
-  });
-}
-
-/** Recover pending or stale-locked incidents (>45s) idempotently when coordinator views load. */
-export async function recoverStalePendingIncidents(store: Store, maxBatch = 3): Promise<number> {
-  if (!store.agentConfig?.enabled) return 0;
-  const now = Date.now();
-  const stale = store.incidents
-    .filter(
-      (i) =>
-        (i.ai_analysis_status === "pending" ||
-          (i.ai_analysis_status === "processing" && i.processing_lock_at && now - i.processing_lock_at > 45_000)) &&
-        !store.incidentAssignments.some((a) => a.incident_id === i.id && a.status !== "rejected")
-    )
-    .slice(0, maxBatch);
-  if (stale.length === 0) return 0;
-  for (const inc of stale) {
-    await runIncidentIntelligencePipeline(store, inc.id);
-  }
-  return stale.length;
+  await save(["incidents", "assignments", "notifications", "integrations", "agent", "audit"]);
+  return { status: "completed", workflow: "assigned", note: `Auto-assigned to ${dept.name}.` };
 }
 
 /**

@@ -17,6 +17,17 @@ export const MODEL_DEFAULTS: Record<ProviderId, Record<ModelCapability, string |
   openai_compatible: { text: null, vision: null },
 };
 
+/**
+ * Model names that earlier versions of the app stored automatically as defaults. Providers have
+ * retired them, so stored settings holding one of these mean "use the server configuration".
+ */
+export const LEGACY_STORED_MODEL_DEFAULTS: ReadonlySet<string> = new Set([
+  "llama-3.3-70b-versatile",
+  "llama-3.1-8b-instant",
+  "gemini-2.0-flash",
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+]);
+
 export interface ProviderSettings {
   id: ProviderId;
   apiKey: string | null;

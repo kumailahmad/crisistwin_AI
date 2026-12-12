@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { encodeMediaBufferCached } from "../utils/perf";
 import { hashPassword } from "./auth";
+import { LEGACY_STORED_MODEL_DEFAULTS, parseModelOverride } from "./intelligence";
 import type { FusedAssessment, ImageAnalysis, LocationAssessment, TextAnalysis } from "./detection";
 import {
   fetchRemoteAppStateVersion,
@@ -16,6 +17,7 @@ import {
 import type {
   AgentConfiguration,
   AgentExecutionLog,
+  AiJob,
   AiConfig,
   AiLogEntry,
   AlertItem,
@@ -181,6 +183,7 @@ export interface Store {
   escalationRules: EscalationRule[];
   escalationLogs: EscalationLog[];
   agentExecutionLogs: AgentExecutionLog[];
+  aiJobs: AiJob[];
   nextId: {
     user: number;
     district: number;
@@ -204,6 +207,7 @@ export interface Store {
     escalationRule: number;
     escalationLog: number;
     agentExecutionLog: number;
+    aiJob: number;
   };
 }
 
@@ -247,7 +251,7 @@ export function defaultAgentConfig(): AgentConfiguration {
     id: 1,
     enabled: true,
     auto_assign: true,
-    require_human_verification: false,
+    require_human_verification: true,
     analyze_images_with_vision: true,
     // Empty = use the server's AI engine configuration. Overrides use the form `provider:model`.
     classification_model: "",
@@ -387,6 +391,15 @@ function syncEnvAdmin(store: Store): void {
   });
 }
 
+/** Older versions stored retired provider model IDs as defaults; reset those to "server default". */
+function clearRetiredModelSettings(s: Store): void {
+  if (s.aiConfig?.model && LEGACY_STORED_MODEL_DEFAULTS.has(s.aiConfig.model)) s.aiConfig.model = "";
+  for (const key of ["classification_model", "vision_model"] as const) {
+    const value = s.agentConfig[key];
+    if (value && !parseModelOverride(value)) s.agentConfig[key] = "";
+  }
+}
+
 function ensureStoreExtensions(s: Store): void {
   if (!Array.isArray(s.departments)) s.departments = [];
   if (!Array.isArray(s.routingRules)) s.routingRules = [];
@@ -395,9 +408,11 @@ function ensureStoreExtensions(s: Store): void {
   if (!Array.isArray(s.notificationIntegrations)) s.notificationIntegrations = [];
   if (!Array.isArray(s.notificationLogs)) s.notificationLogs = [];
   if (!s.agentConfig) s.agentConfig = defaultAgentConfig();
+  clearRetiredModelSettings(s);
   if (!Array.isArray(s.escalationRules)) s.escalationRules = [];
   if (!Array.isArray(s.escalationLogs)) s.escalationLogs = [];
   if (!Array.isArray(s.agentExecutionLogs)) s.agentExecutionLogs = [];
+  if (!Array.isArray(s.aiJobs)) s.aiJobs = [];
   s.nextId = {
     ...s.nextId,
     department: s.nextId?.department ?? 1,
@@ -410,6 +425,7 @@ function ensureStoreExtensions(s: Store): void {
     escalationRule: s.nextId?.escalationRule ?? 1,
     escalationLog: s.nextId?.escalationLog ?? 1,
     agentExecutionLog: s.nextId?.agentExecutionLog ?? 1,
+    aiJob: s.nextId?.aiJob ?? 1,
   };
 }
 
@@ -472,6 +488,7 @@ function createInitialStore(seededFromDb?: Store | null): Store {
     escalationRules: [],
     escalationLogs: [],
     agentExecutionLogs: [],
+    aiJobs: [],
     nextId: {
       user: 1,
       district: 1,
@@ -495,6 +512,7 @@ function createInitialStore(seededFromDb?: Store | null): Store {
       escalationRule: 1,
       escalationLog: 1,
       agentExecutionLog: 1,
+      aiJob: 1,
     },
   };
 

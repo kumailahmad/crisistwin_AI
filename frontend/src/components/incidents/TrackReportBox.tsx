@@ -1,4 +1,5 @@
 "use client";
+import { TrackingSteps } from "@/components/incidents/TrackingSteps";
 import { useEffect, useState } from "react";
 import { Clock, MapPin, Search, ShieldCheck } from "lucide-react";
 import { Badge, Button, Card, Field, Input } from "@/components/ui";
@@ -171,6 +172,12 @@ export function TrackReportBox({
               </span>
             )}
           </div>
+
+          {result.tracking && result.tracking.length > 0 && (
+            <div className="rounded-lg border border-ct-border bg-ct-surface p-3">
+              <TrackingSteps steps={result.tracking} />
+            </div>
+          )}
 
           {result.admin_note && (
             <div className="rounded-lg border border-ct-border bg-ct-surface p-3 text-xs">

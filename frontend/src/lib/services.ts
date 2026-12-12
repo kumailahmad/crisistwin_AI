@@ -3,6 +3,11 @@ import { isDemo } from "@/lib/auth/token";
 import { assess, DISCLAIMER as RISK_DISCLAIMER } from "@/lib/demo/riskEngine";
 import { demoStore } from "@/lib/demo/store";
 import type {
+  AiJob,
+  AiJobStatus,
+  AiEngineStatus,
+  AiEngineTestResult,
+  IncidentAiAssessment,
   AdminEvidenceItem,
   AdminStats,
   AgentConfiguration,
@@ -429,6 +434,23 @@ export const admin = {
       `/admin/ai/logs?limit=${limit}`
     ),
   aiConfig: () => api<AiConfig>("/admin/ai/config"),
+  aiEngine: () => api<AiEngineStatus>("/admin/ai/engine"),
+  aiEngineTest: () => api<AiEngineTestResult>("/admin/ai/engine/test", { method: "POST" }),
+  aiJobs: (status?: AiJobStatus) =>
+    api<{ counts: Record<AiJobStatus, number>; jobs: AiJob[] }>(`/admin/ai/jobs${status ? `?status=${status}` : ""}`),
+  runAiJobs: () =>
+    api<{ claimed: number; completed: number; retrying: number; failed: number }>("/admin/ai/jobs/run", { method: "POST" }),
+  retryAiJob: (id: number) => api<{ job: AiJob }>(`/admin/ai/jobs/${id}/retry`, { method: "POST" }),
+  reviewIncident: (
+    id: number,
+    b: { action: "approve" | "reject" | "request_info" | "correct"; note?: string; department_id?: number | null; type?: IncidentType; severity?: IncidentSeverity }
+  ) => api<{ message: string; incident_id: number; code: string }>(`/admin/incidents/${id}/review`, { method: "POST", json: b }),
+  incidentAssessment: (id: number) =>
+    api<{ incident_id: number; code: string; assessment: IncidentAiAssessment | null }>(`/admin/incidents/${id}/ai-assessment`),
+  reanalyzeIncident: (id: number) =>
+    api<{ incident_id: number; code: string; assessment: IncidentAiAssessment | null }>(`/admin/incidents/${id}/ai-assessment`, {
+      method: "POST",
+    }),
   updateAiConfig: (b: Partial<Pick<AiConfig, "enabled" | "provider_preference" | "model" | "rate_limit_per_minute">>) =>
     api<AiConfig>("/admin/ai/config", { method: "PATCH", json: b }),
   settings: () => api<PlatformSettings>("/admin/settings"),
@@ -448,10 +470,11 @@ export type IncidentForm = {
   type: IncidentType;
   severity: IncidentSeverity;
   description: string;
-  latitude: number;
-  longitude: number;
+  /** Null when the reporter shares no coordinates; the server marks the report LOCATION_PENDING. */
+  latitude: number | null;
+  longitude: number | null;
   accuracy_m?: number | null;
-  location_source: "gps" | "map_pin" | "search" | "manual";
+  location_source: "gps" | "map_pin" | "search" | "manual" | "none";
   place_text?: string;
   contact_phone?: string;
   people_affected?: number | null;
@@ -486,6 +509,11 @@ export const incidents = {
     return api<Incident>("/incidents", { method: "POST", body: fd });
   },
   mine: async (): Promise<Incident[]> => api<Incident[]>("/incidents/mine"),
+  updateLocation: (id: number, latitude: number, longitude: number, source: "gps" | "map_pin" = "map_pin") =>
+    api<{ message: string; district_name: string | null; location_status: string }>(`/incidents/${id}/location`, {
+      method: "POST",
+      json: { latitude, longitude, source },
+    }),
   public: async (): Promise<Incident[]> => api<Incident[]>("/incidents/public"),
   track: (b: { code: string; verification_code: string }) =>
     api<TrackedIncident>("/incidents/track", { method: "POST", json: b }),

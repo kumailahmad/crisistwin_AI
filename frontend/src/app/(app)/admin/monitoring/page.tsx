@@ -1,4 +1,6 @@
 "use client";
+import { formatCoords } from "@/lib/utils/location";
+import { IncidentTypeLabel } from "@/components/incidents/IncidentTypeIcon";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ExternalLink, MapPin, ShieldAlert } from "lucide-react";
@@ -146,12 +148,12 @@ export default function AdminMonitoringPage() {
                     <Badge tone={TONE[i.status]}>{STATUS_LABEL[i.status]}</Badge>
                   </div>
                   <p className="text-sm font-medium text-white">
-                    {INCIDENT_TYPES.find((t) => t.value === i.type)?.emoji} {INCIDENT_TYPES.find((t) => t.value === i.type)?.label} ·{" "}
+                    <IncidentTypeLabel type={i.type} /> ·{" "}
                     <span style={{ color: SEVERITY[i.severity].color }}>{SEVERITY[i.severity].label}</span>
                   </p>
                   <p className="line-clamp-2 text-slate-400">{i.description}</p>
                   <p className="flex items-center gap-1 text-[11px] text-slate-500">
-                    <MapPin className="h-3 w-3" /> {i.district_name ?? `${i.latitude.toFixed(3)}, ${i.longitude.toFixed(3)}`} · {fmtDate(i.created_at)}
+                    <MapPin className="h-3 w-3" /> {i.district_name ?? formatCoords(i.latitude, i.longitude, 3)} · {fmtDate(i.created_at)}
                   </p>
                 </li>
               ))}

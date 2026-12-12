@@ -1,4 +1,5 @@
 "use client";
+import { hasCoords } from "@/lib/utils/location";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -204,7 +205,7 @@ function ClusteredMarkers({
     [showResources, resources, zoom]
   );
   const incClusters = useMemo(
-    () => clusterByGrid(incidents, zoom),
+    () => clusterByGrid(incidents.filter(hasCoords), zoom),
     [incidents, zoom]
   );
 

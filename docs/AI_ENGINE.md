@@ -55,6 +55,7 @@ lib/server/aiAdminApi.ts     admin endpoints for engine status, live tests, per-
 | `AI_MAX_RETRIES` | 1 | transient errors only |
 | `AI_PROVIDER_MAX_RPM` | 0 (off) | per provider, per instance |
 | `AI_LOG_CALLS` | `true` | one JSON log line per call (no prompts, no keys) |
+| `CRON_SECRET` | unset | enables `POST /api/v1/jobs/run` for an external scheduler (see `docs/AUTONOMOUS_PROCESSING.md`) |
 | `SECRET_KEY` | – | **required in production**, 32+ chars; the app now refuses to sign sessions without it |
 
 Defaults were checked on 2026-12-12 against the Groq and Gemini model/deprecation pages. Providers retire models frequently; pin explicit IDs in production and run `npm run ai:check`.

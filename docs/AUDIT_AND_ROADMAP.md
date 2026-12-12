@@ -125,3 +125,12 @@ Security fixes included: `SECRET_KEY` now fails closed in production (S1); build
 - API keys (`GROQ_API_KEY`, `GEMINI_API_KEY`) to run live provider tests and the evaluation harness.
 - Push access: add `kumailahmedkakarr` as a collaborator on `kumailahmad/crisistwin_AI`, or connect that account.
 - A decision on whether to restore the missing FastAPI backend or formally retire it (recommendation: retire it and fix README/docker-compose, since the Next.js API is the one deployed).
+
+## 5. Status after phase 3 (autonomous processing)
+
+- Durable AI job queue with retries, stale-lock recovery and admin retry. See `docs/AUTONOMOUS_PROCESSING.md`.
+- Reports are analysed without an admin online; dispatch without a person only under explicit admin rules. "Require human verification" now defaults to on for new installs.
+- Admin review actions (approve, reject, request info, correct) with audit entries.
+- Location-pending reports (no invented coordinates; the form no longer pins district centroids).
+- Citizen tracking timeline.
+- Still open: tehsil boundaries / reverse geocoding, photos in object storage (S3), Postgres-backed rate limiting, splitting `route.ts`, Android native features.

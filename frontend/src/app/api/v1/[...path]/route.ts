@@ -48,8 +48,12 @@ import {
   type StoredUser,
 } from "@/lib/server/store";
 import { handleAiAdminRoutes } from "@/lib/server/aiAdminApi";
+import { handleWorkflowRoutes } from "@/lib/server/workflowApi";
+import { buildTrackingSteps, incidentJobStatus } from "@/lib/server/incidentWorkflow";
 import { handleDepartmentRoutes } from "@/lib/server/departmentApi";
-import { recoverStalePendingIncidents, runIncidentIntelligencePipeline } from "@/lib/server/routingAgent";
+import { drainIncidentJobs, opportunisticDrainTask, recoverStalePendingIncidents } from "@/lib/server/incidentJobs";
+import { enqueueIncidentAnalysis } from "@/lib/server/jobs";
+import { formatCoords } from "@/lib/utils/location";
 import { getDbStatus, isDatabaseConfigured, sendAdminAccountAlert, type SyncScope } from "@/lib/server/supabaseDb";
 import { buildCsv, computeAnalytics } from "@/lib/utils/analytics";
 import { buildDistrictNameMap } from "@/lib/utils/perf";
@@ -62,6 +66,7 @@ import type {
   IncidentSeverity,
   IncidentStatus,
   IncidentType,
+  LocationStatus,
   ResourceInput,
   ResourceType,
   SimulationResults,
@@ -152,6 +157,10 @@ function scopesForRoute(route: string): SyncScope[] {
   if (route === "admin/ai/config") return ["agent", "settings", "audit"];
   if (route === "admin/settings") return ["settings", "audit"];
   if (route === "assistant/chat") return ["aiLogs"];
+  const jobScopes: SyncScope[] = ["jobs", "incidents", "assignments", "notifications", "integrations", "agent", "audit"];
+  if (route === "jobs/run" || route.startsWith("admin/ai/jobs")) return jobScopes;
+  if (/^admin\/incidents\/\d+\/review$/.test(route)) return jobScopes;
+  if (/^incidents\/\d+\/location$/.test(route)) return ["incidents", "jobs", "audit"];
   const segs = route.split("/");
   const seg = segs[0] || "";
   if (seg === "risk") return ["assessments", "audit"];
@@ -309,8 +318,8 @@ function incidentOut(
     type: i.type,
     severity: i.severity,
     description: opts.publicView ? i.description.slice(0, 300) : i.description,
-    latitude: approxOnly ? roundApprox(i.latitude) : i.latitude,
-    longitude: approxOnly ? roundApprox(i.longitude) : i.longitude,
+    latitude: approxOnly && i.latitude !== null ? roundApprox(i.latitude) : i.latitude,
+    longitude: approxOnly && i.longitude !== null ? roundApprox(i.longitude) : i.longitude,
     place_text: approxOnly ? null : i.place_text,
     district_id: i.district_id,
     district_name: districtName,
@@ -334,6 +343,11 @@ function incidentOut(
       reporter_type: i.reporter_type ?? (i.user_id !== null ? "citizen" : "guest"),
       workflow_status: i.workflow_status ?? "submitted",
       ai_analysis_status: i.ai_analysis_status ?? "pending",
+      location_status: i.location_status ?? (i.latitude === null ? "pending" : i.location_source ?? "map_pin"),
+      verification_state: i.verification_state ?? (i.status === "verified" || i.status === "response_assigned" || i.status === "resolved" ? "verified" : i.status === "rejected" ? "rejected" : "unverified"),
+      routing_recommendation: i.routing_recommendation ?? null,
+      ai_job_status: incidentJobStatus(store, i.id),
+      tracking: opts.summary ? undefined : buildTrackingSteps(store, i),
       ai_recommended_category: i.ai_recommended_category ?? null,
       ai_recommended_severity: i.ai_recommended_severity ?? null,
       ai_confidence: i.ai_confidence ?? null,
@@ -496,6 +510,18 @@ async function handleInner(
     requireAdmin: () => requireAdmin(req, store),
   });
   if (aiAdminHandled) return { res: aiAdminHandled, storeDurMs, store };
+
+  const workflowHandled = await handleWorkflowRoutes({
+    req,
+    segs,
+    method,
+    store,
+    requireAdmin: () => requireAdmin(req, store),
+    requireUser: () => getUser(req, store),
+    incidentTypes: INCIDENT_TYPES,
+    incidentSeverities: INCIDENT_SEVERITIES,
+  });
+  if (workflowHandled) return { res: workflowHandled, storeDurMs, store };
 
   // ---- HEALTH & OPENAPI ----
   if (method === "GET" && route === "health") {
@@ -1649,6 +1675,8 @@ async function handleInner(
       observed_at: inc.observed_at,
       photo_count: inc.media_blobs.length,
       history: inc.history ?? [],
+      location_status: inc.location_status ?? (inc.latitude === null ? "pending" : inc.location_source ?? "map_pin"),
+      tracking: buildTrackingSteps(store, inc),
     });
   }
 
@@ -1795,11 +1823,16 @@ async function handleInner(
       const type = str("type");
       const severity = str("severity") || "medium";
       const description = str("description").trim();
-      const latitude = Number(str("latitude"));
-      const longitude = Number(str("longitude"));
+      // Location priority: device GPS > map pin / search > citizen text. Without coordinates the
+      // report is still accepted and marked LOCATION_PENDING; nothing is guessed for it.
+      const latRaw = str("latitude").trim();
+      const lonRaw = str("longitude").trim();
+      const noCoordinates = latRaw === "" && lonRaw === "";
+      const latitude = noCoordinates ? null : Number(latRaw);
+      const longitude = noCoordinates ? null : Number(lonRaw);
       const accuracyRaw = str("accuracy_m");
       const accuracy_m = accuracyRaw ? Number(accuracyRaw) : null;
-      const location_source = str("location_source") || "map_pin";
+      const location_source = noCoordinates ? "none" : str("location_source") || "map_pin";
       const place_text = str("place_text").trim().slice(0, 255) || null;
       const contact_phone = str("contact_phone").trim() || null;
       const peopleRaw = str("people_affected");
@@ -1809,8 +1842,18 @@ async function handleInner(
       if (!INCIDENT_TYPES.has(type)) return err(422, "Unknown incident type");
       if (!INCIDENT_SEVERITIES.has(severity)) return err(422, "Unknown severity");
       if (description.length < 10 || description.length > 2000) return err(422, "Describe what is happening in 10–2000 characters");
-      if (!["gps", "map_pin", "search", "manual"].includes(location_source)) return err(422, "Unknown location_source");
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !inBalochistan(latitude, longitude)) {
+      if (!["gps", "map_pin", "search", "manual", "none"].includes(location_source)) return err(422, "Unknown location_source");
+      if (noCoordinates) {
+        if (!place_text || place_text.length < 3) {
+          return err(422, "Share your location, drop a pin on the map, or describe the place (village, road or landmark).");
+        }
+      } else if (
+        latitude === null ||
+        longitude === null ||
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        !inBalochistan(latitude, longitude)
+      ) {
         return err(422, "Location is outside the Balochistan study area");
       }
       if (accuracy_m !== null && !(accuracy_m >= 0 && accuracy_m <= 100000)) return err(422, "Invalid GPS accuracy");
@@ -1964,14 +2007,20 @@ async function handleInner(
           i.type === type &&
           ["pending", "under_review", "verified", "response_assigned"].includes(i.status) &&
           new Date(i.created_at).getTime() >= dayAgo &&
+          latitude !== null &&
+          longitude !== null &&
+          i.latitude !== null &&
+          i.longitude !== null &&
           kmBetween(latitude, longitude, i.latitude, i.longitude) <= 2.0
       ).length;
 
       let districtId: number | null = null;
-      for (const b of store.boundaries.values()) {
-        if (pointInGeometry(latitude, longitude, b.geometry)) {
-          districtId = b.district_id;
-          break;
+      if (latitude !== null && longitude !== null) {
+        for (const b of store.boundaries.values()) {
+          if (pointInGeometry(latitude, longitude, b.geometry)) {
+            districtId = b.district_id;
+            break;
+          }
         }
       }
       const districtName = districtId ? store.districts.find((d) => d.id === districtId)?.name ?? null : null;
@@ -1991,10 +2040,12 @@ async function handleInner(
         type: type as IncidentType,
         severity: severity as IncidentSeverity,
         description,
-        latitude: Math.round(latitude * 1e6) / 1e6,
-        longitude: Math.round(longitude * 1e6) / 1e6,
-        accuracy_m,
+        latitude: latitude === null ? null : Math.round(latitude * 1e6) / 1e6,
+        longitude: longitude === null ? null : Math.round(longitude * 1e6) / 1e6,
+        accuracy_m: noCoordinates ? null : accuracy_m,
         location_source,
+        location_status: noCoordinates ? "pending" : (location_source as LocationStatus),
+        verification_state: "unverified",
         place_text,
         district_id: districtId,
         district_name: districtName,
@@ -2059,9 +2110,13 @@ async function handleInner(
         });
       }
       // Durable synchronous save before returning Reference ID; reject if DB write fails so ID is never phantom
-      const dbStatus = await saveStoreAsync(store, { scopes: ["incidents", "notifications", "audit"] });
+      // The analysis job is saved in the same write as the report, so it cannot be lost even if
+      // this instance stops right after responding.
+      const queued = store.agentConfig.enabled ? enqueueIncidentAnalysis(store, inc, { reason: "Report submitted" }).job : null;
+      const dbStatus = await saveStoreAsync(store, { scopes: ["incidents", "jobs", "notifications", "audit"] });
       if (isDatabaseConfigured() && !dbStatus.connected) {
         store.incidents.shift();
+        if (queued) store.aiJobs = store.aiJobs.filter((j) => j.id !== queued.id);
         invalidateStoreCache();
         return err(503, dbStatus.error || "Unable to save report to the database right now. Please try again.");
       }
@@ -2074,14 +2129,18 @@ async function handleInner(
             Code: inc.code,
             Type: inc.type,
             Severity: inc.severity,
-            District: districtName || inc.place_text || `${inc.latitude}, ${inc.longitude}`,
+            District: districtName || inc.place_text || formatCoords(inc.latitude, inc.longitude, 5),
             Reporter: u ? `${u.full_name || "Citizen"} (${u.email})` : "Guest reporter",
             Description: inc.description.slice(0, 300),
           },
           fallbackSupportEmail: store.settings.support_email,
         });
-        await runIncidentIntelligencePipeline(store, inc.id);
       });
+      if (queued) {
+        scheduleBackground(async () => {
+          await drainIncidentJobs(store, { onlyIds: [queued.id], limit: 5 });
+        });
+      }
       return noStoreJson(incidentOut(store, inc, { similar, guestCode: guestTrackingCode }), { status: 201 });
     }
   }
@@ -3064,6 +3123,11 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   const res = out instanceof NextResponse ? out : out.res;
   const storeDurMs = out instanceof NextResponse ? 0 : out.storeDurMs;
   const storeRef = out instanceof NextResponse ? undefined : out.store;
+  // Any request can advance the AI queue, so processing never depends on an admin being online.
+  if (storeRef && route !== "jobs/run") {
+    const task = opportunisticDrainTask(storeRef);
+    if (task) scheduleBackground(task);
+  }
 
   const m = req.method.toUpperCase();
   let dbSaveDurMs = 0;

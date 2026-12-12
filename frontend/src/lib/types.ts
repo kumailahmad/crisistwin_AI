@@ -404,8 +404,9 @@ export interface Incident {
   type: IncidentType;
   severity: IncidentSeverity;
   description: string;
-  latitude: number;
-  longitude: number;
+  /** Null when the reporter gave no coordinates (location_status "pending"). */
+  latitude: number | null;
+  longitude: number | null;
   place_text: string | null;
   district_id: number | null;
   district_name: string | null;
@@ -413,6 +414,11 @@ export interface Incident {
   created_at: string;
   observed_at: string | null;
   photo_count: number;
+  location_status?: LocationStatus;
+  verification_state?: VerificationState;
+  routing_recommendation?: RoutingRecommendation | null;
+  ai_job_status?: AiJobStatus | null;
+  tracking?: TrackingStep[];
   evidence_status?: "none" | "verified" | "requires_review" | "pending_review" | "rejected";
   accuracy_m?: number | null;
   location_source?: string;
@@ -444,6 +450,8 @@ export interface Incident {
 
 export interface TrackedIncident {
   code: string;
+  tracking?: TrackingStep[];
+  location_status?: LocationStatus;
   type: IncidentType;
   severity: IncidentSeverity;
   status: IncidentStatus;
@@ -729,3 +737,159 @@ export interface DepartmentAnalytics {
   by_department: { department_id: number; department_name: string; total: number; pending: number; resolved: number; escalated: number }[];
 }
 
+
+/* ---------- AI Intelligence Engine (admin views) ---------- */
+export type AiProviderId = "groq" | "gemini" | "openai_compatible";
+
+export interface AiEngineProviderStatus {
+  id: AiProviderId;
+  key_configured: boolean;
+  usable: boolean;
+  text_model: string | null;
+  vision_model: string | null;
+}
+
+export interface AiModelStats {
+  provider: AiProviderId;
+  model: string;
+  calls: number;
+  failures: number;
+  failure_rate: number;
+  p50_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  last_error: string | null;
+  last_call_at: string | null;
+}
+
+export interface AiCallRecord {
+  at: string;
+  purpose: string;
+  provider: AiProviderId;
+  model: string;
+  ok: boolean;
+  latencyMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  error: string | null;
+}
+
+export interface AiEngineStatus {
+  settings: {
+    enabled: boolean;
+    text_order: AiProviderId[];
+    vision_order: AiProviderId[];
+    timeout_ms: number;
+    vision_timeout_ms: number;
+    max_retries: number;
+    providers: AiEngineProviderStatus[];
+    text_targets: { provider: AiProviderId; model: string }[];
+    vision_targets: { provider: AiProviderId; model: string }[];
+  };
+  metrics: AiModelStats[];
+  recent_calls: AiCallRecord[];
+  note: string;
+}
+
+export interface AiEngineTestResult {
+  tested_at: string;
+  results: { provider: AiProviderId; model: string; ok: boolean; latency_ms: number | null; error: string | null }[];
+}
+
+export type EvidenceFactStatus = "confirmed" | "ai_inferred" | "unverified" | "conflicting";
+
+export interface IncidentAiAssessment {
+  fused: {
+    suggested_type: IncidentType;
+    suggested_category: string | null;
+    suggested_severity: IncidentSeverity;
+    type_source: "reporter" | "ai";
+    severity_source: "reporter" | "ai";
+    ai_confidence: number | null;
+    facts: { field: string; value: string; status: EvidenceFactStatus; source: string }[];
+    conflicts: string[];
+    possible_duplicates: { id: number; code: string; type: IncidentType; distance_km: number; hours_apart: number }[];
+    related_incidents: { id: number; code: string; type: IncidentType; distance_km: number; hours_apart: number }[];
+    crisis_images: number;
+    rejected_or_uncertain_images: number;
+  };
+  location: {
+    district_name: string | null;
+    district_method: "boundary_match" | "user_selected" | "none";
+    inside_balochistan: boolean;
+    accuracy_m: number | null;
+    coordinates_source: string;
+    location_pending?: boolean;
+  };
+  text: {
+    summary: string;
+    urgency: string;
+    missing_information: string[];
+    assistance_needed: string[];
+    people_in_danger: { mentioned: boolean; estimated_count: number | null; details: string };
+    confidence: number;
+    model: string;
+  } | null;
+  images: {
+    relevance: string;
+    incident_category: string | null;
+    visible_hazards: string[];
+    detected_objects: string[];
+    severity_estimate: IncidentSeverity | null;
+    confidence: number;
+    description: string;
+    recommended_actions: string[];
+    model: string;
+  }[];
+  errors: string[];
+  analyzed_at: string;
+}
+
+export type AiJobStatus = "queued" | "processing" | "retrying" | "completed" | "failed";
+
+export interface AiJob {
+  id: number;
+  kind: "incident_analysis";
+  incident_id: number;
+  incident_code: string;
+  idempotency_key: string;
+  status: AiJobStatus;
+  attempts: number;
+  max_attempts: number;
+  next_run_at: string;
+  locked_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  history: { status: AiJobStatus; at: string; note: string | null }[];
+}
+
+/** Where an incident's coordinates came from. "pending" means no coordinates were given. */
+export type LocationStatus = "gps" | "map_pin" | "search" | "manual" | "corrected" | "pending";
+
+/** Verification state shown to admins: AI output is never treated as verified by itself. */
+export type VerificationState = "unverified" | "ai_analyzed" | "info_requested" | "verified" | "rejected";
+
+/** Department suggested by the deterministic routing rules. Not dispatched until approved. */
+export interface RoutingRecommendation {
+  department_id: number | null;
+  department_name: string | null;
+  backup_department_id: number | null;
+  rule_id: number | null;
+  rule_name: string | null;
+  priority: string | null;
+  basis: "ai_classification" | "reporter_classification";
+  reasons: string[];
+  evaluated_at: string;
+}
+
+export type TrackingStepState = "done" | "current" | "pending" | "attention" | "skipped";
+
+export interface TrackingStep {
+  key: "received" | "ai_analysis" | "location" | "verification" | "department";
+  label: string;
+  state: TrackingStepState;
+  detail: string;
+}

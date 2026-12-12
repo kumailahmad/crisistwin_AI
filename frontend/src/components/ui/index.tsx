@@ -18,7 +18,7 @@ export function buttonClasses({
   className?: string;
 } = {}) {
   const v: Record<ButtonVariant, string> = {
-    primary: "bg-[#21C7D9] text-[#0B1424] hover:bg-[#3ad3e3] shadow-glow font-semibold",
+    primary: "bg-[#21C7D9] text-[#0B1424] hover:bg-[#3ad3e3] font-semibold",
     emergency: "bg-[#DC454D] text-white hover:bg-[#c53a42] shadow-sm font-bold",
     navy: "bg-[#0B1424] text-[#EDF5FA] hover:bg-[#11243A] dark:bg-[#21C7D9] dark:text-[#0B1424] font-semibold",
     ghost: "text-ct-secondary hover:bg-ct-soft hover:text-ct-text",

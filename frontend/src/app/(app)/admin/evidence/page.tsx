@@ -1,4 +1,5 @@
 "use client";
+import { IncidentTypeLabel } from "@/components/incidents/IncidentTypeIcon";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -26,7 +27,7 @@ import {
 import { EvidencePhoto, mediaVerificationBadge } from "@/components/incidents/Photos";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { adminEvidence } from "@/lib/services";
-import { INCIDENT_TYPES, SEVERITY, type AdminEvidenceItem, type Incident } from "@/lib/types";
+import { SEVERITY, type AdminEvidenceItem, type Incident } from "@/lib/types";
 
 const FILTERS = [
   { v: "needs_review", l: "Needs review" },
@@ -44,7 +45,6 @@ export default function AdminEvidencePage() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [zoom, setZoom] = useState<string | null>(null);
 
-  const typeLabel = (v: string) => INCIDENT_TYPES.find((t) => t.value === v);
 
   async function decide(item: AdminEvidenceItem, decision: "approved" | "rejected") {
     const key = `${item.incident_id}-${item.media.id}`;
@@ -152,7 +152,6 @@ export default function AdminEvidencePage() {
           {items.map((item) => {
             const key = `${item.incident_id}-${item.media.id}`;
             const statusBadge = mediaVerificationBadge(item.media.verification_status);
-            const tMeta = typeLabel(item.incident_type);
             return (
               <Card key={key} className="p-4">
                 <div className="flex flex-col gap-4 sm:flex-row">
@@ -172,7 +171,7 @@ export default function AdminEvidencePage() {
 
                     <div className="flex flex-wrap gap-1.5">
                       <Badge>
-                        {tMeta?.emoji} {tMeta?.label ?? item.incident_type}
+                        <IncidentTypeLabel type={item.incident_type} />
                       </Badge>
                       <Badge tone="neutral">{SEVERITY[item.incident_severity].label}</Badge>
                       {item.district_name && <Badge tone="cyan">{item.district_name}</Badge>}

@@ -1,4 +1,5 @@
 "use client";
+import { formatCoords } from "@/lib/utils/location";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -338,7 +339,7 @@ export default function ProfilePage() {
                             <span className="truncate">{typeMeta?.label ?? rep.type.replace(/_/g, " ")}</span>
                           </p>
                           <p className="mt-0.5 text-xs text-ct-muted">
-                            {rep.district_name ?? rep.place_text ?? `${rep.latitude.toFixed(2)}, ${rep.longitude.toFixed(2)}`} ·{" "}
+                            {rep.district_name ?? rep.place_text ?? formatCoords(rep.latitude, rep.longitude, 2)} ·{" "}
                             {new Date(rep.created_at).toLocaleDateString()}
                           </p>
                         </div>
