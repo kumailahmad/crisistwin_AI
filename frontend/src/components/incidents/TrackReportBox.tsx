@@ -2,7 +2,8 @@
 import { TrackingSteps } from "@/components/incidents/TrackingSteps";
 import { useEffect, useState } from "react";
 import { Clock, MapPin, Search, ShieldCheck } from "lucide-react";
-import { Badge, Button, Card, Field, Input } from "@/components/ui";
+import { Badge, Button, Card } from "@/components/ui";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { loadGuestReceipts, type GuestReceipt } from "@/lib/auth/token";
 import { fmtDate } from "@/lib/hooks";
 import { incidents as incidentsApi } from "@/lib/services";
@@ -26,6 +27,7 @@ export function TrackReportBox({
   initialPin?: string;
   compact?: boolean;
 }) {
+  const { t } = useT();
   const [code, setCode] = useState(initialCode);
   const [pin, setPin] = useState(initialPin);
   const [busy, setBusy] = useState(false);
@@ -46,7 +48,7 @@ export function TrackReportBox({
     const cleanCode = lookupCode.trim().toUpperCase();
     const cleanPin = lookupPin.trim().toUpperCase();
     if (!cleanCode || !cleanPin) {
-      setErr("Enter both your Reference ID and Verification PIN.");
+      setErr(t("Enter both your tracking number and PIN."));
       return;
     }
     setBusy(true);
@@ -59,7 +61,7 @@ export function TrackReportBox({
       setResult(res);
     } catch (e) {
       setResult(null);
-      setErr((e as Error).message);
+      setErr(t((e as Error).message));
     } finally {
       setBusy(false);
     }
@@ -76,48 +78,55 @@ export function TrackReportBox({
         }}
         className="space-y-3"
       >
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Reference ID">
-            <Input
+        <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-2.5 sm:gap-3">
+          <label className="block min-w-0">
+            <span className="mb-1 block text-sm font-bold text-ct-text">{t("Tracking number")}</span>
+            <input
               value={code}
               onChange={(e) => {
-                setCode(e.target.value.toUpperCase());
+                setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20));
                 setErr(null);
               }}
-              placeholder="e.g. CT-261126-A1B2"
-              className="font-mono uppercase"
-              aria-label="Reference ID"
+              placeholder="K7M3P"
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              className="h-14 w-full rounded-xl border-2 border-ct-border bg-ct-bg px-3 text-center font-mono text-2xl font-extrabold tracking-[0.18em] text-ct-text outline-none transition placeholder:text-ct-muted/50 focus:border-[#21C7D9]"
+              aria-label={t("Tracking number")}
+              dir="ltr"
             />
-          </Field>
-          <Field label="Verification PIN">
-            <Input
+          </label>
+          <label className="block min-w-0">
+            <span className="mb-1 block text-sm font-bold text-ct-text">{t("PIN")}</span>
+            <input
               value={pin}
               onChange={(e) => {
-                setPin(e.target.value.toUpperCase());
+                setPin(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8));
                 setErr(null);
               }}
-              placeholder="8-character PIN"
-              className="font-mono uppercase"
-              aria-label="Verification PIN"
+              placeholder="1234"
+              inputMode={/[A-Z]/.test(pin) ? "text" : "numeric"}
+              autoComplete="off"
+              className="h-14 w-full rounded-xl border-2 border-ct-border bg-ct-bg px-3 text-center font-mono text-2xl font-extrabold tracking-[0.25em] text-ct-text outline-none transition placeholder:text-ct-muted/50 focus:border-[#21C7D9]"
+              aria-label={t("PIN")}
+              dir="ltr"
             />
-          </Field>
+          </label>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-ct-muted">
-            Guest reports issue a one-time Verification PIN at submission for private status tracking.
-          </p>
-          <Button type="submit" size="sm" variant="navy" loading={busy}>
-            <Search className="h-3.5 w-3.5" />
-            Track Report
-          </Button>
-        </div>
+        <Button type="submit" variant="navy" loading={busy} className="h-12 w-full text-base">
+          <Search className="h-5 w-5" />
+          {t("Check status")}
+        </Button>
+        <p className="text-center text-xs text-ct-muted">
+          {t("You got the tracking number and PIN when you sent the report.")}
+        </p>
       </form>
 
       {receipts.length > 0 && (
         <div className="mt-4 border-t border-ct-border pt-3">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ct-muted">
-            Recent submissions on this device
+            {t("Recent submissions on this device")}
           </p>
           <div className="flex flex-wrap gap-2">
             {receipts.slice(0, 4).map((r) => (
@@ -132,7 +141,7 @@ export function TrackReportBox({
                 className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-ct-border bg-ct-soft px-2.5 py-1 text-xs font-medium text-ct-text hover:border-[#21C7D9]"
               >
                 <span className="font-mono font-bold text-[#0b8a99] dark:text-[#21C7D9]">{r.code}</span>
-                <span className="text-ct-muted">· Check status</span>
+                <span className="text-ct-muted">· {t("Check status")}</span>
               </button>
             ))}
           </div>
@@ -152,18 +161,18 @@ export function TrackReportBox({
         <div className="mt-4 space-y-3 rounded-xl border border-[#21C7D9]/40 bg-[#21C7D9]/8 p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs font-bold text-[#0b8a99] dark:text-[#21C7D9]">
+              <span className="font-mono text-lg font-extrabold tracking-widest text-[#0b8a99] dark:text-[#21C7D9]" dir="ltr">
                 {result.code}
               </span>
-              <Badge tone={STATUS_TONE[result.status]}>{STATUS_LABEL[result.status]}</Badge>
-              {result.assigned_team && <Badge tone="cyan">Team: {result.assigned_team}</Badge>}
+              <Badge tone={STATUS_TONE[result.status]}>{t(STATUS_LABEL[result.status])}</Badge>
+              {result.assigned_team && <Badge tone="cyan">{t("Team")}: {result.assigned_team}</Badge>}
             </div>
             <span className="text-xs text-ct-muted tabular-nums">{fmtDate(result.created_at)}</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs text-ct-secondary">
             <span className="font-semibold text-ct-text">
-              {typeMeta?.label ?? result.type.replace(/_/g, " ")} ({SEVERITY[result.severity].label} urgency)
+              {t(typeMeta?.label ?? result.type.replace(/_/g, " "))} ({t(SEVERITY[result.severity].label)})
             </span>
             {result.district_name && (
               <span className="inline-flex items-center gap-1">
@@ -182,7 +191,7 @@ export function TrackReportBox({
           {result.admin_note && (
             <div className="rounded-lg border border-ct-border bg-ct-surface p-3 text-xs">
               <p className="flex items-center gap-1 font-bold text-[#0b8a99] dark:text-[#21C7D9]">
-                <ShieldCheck className="h-3.5 w-3.5" /> Coordinator Note
+                <ShieldCheck className="h-3.5 w-3.5" /> {t("Coordinator Note")}
               </p>
               <p className="mt-1 text-ct-text">{result.admin_note}</p>
             </div>
@@ -194,7 +203,7 @@ export function TrackReportBox({
                 <li key={i} className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
                     <Clock className="h-3 w-3 text-[#0b8a99] dark:text-[#21C7D9]" />
-                    <strong className="text-ct-text">{STATUS_LABEL[h.status]}</strong>
+                    <strong className="text-ct-text">{t(STATUS_LABEL[h.status])}</strong>
                     {h.note && <span className="text-ct-secondary">— {h.note}</span>}
                   </span>
                   <span className="text-ct-muted tabular-nums">{fmtDate(h.at)}</span>

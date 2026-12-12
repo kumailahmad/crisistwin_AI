@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import { after, NextRequest, NextResponse } from "next/server";
 import { assess as runRiskAssess } from "@/lib/demo/riskEngine";
-import { AIFailure, AIUnavailable, callAi, resolveProvider, streamAi } from "@/lib/server/ai";
+import { AIFailure, AIUnavailable, callAi, overridesFromAiConfig, resolveProvider, streamAi } from "@/lib/server/ai";
+import { STATIC_DISTRICTS } from "@/lib/data/districtsStatic";
 import {
   LOGGED_IN_HINT_COOKIE,
   SESSION_COOKIE,
@@ -21,6 +22,9 @@ import {
   loggedInHintCookieConfig,
   sessionCookieConfig,
   trackRateOk,
+  generateGuestPin,
+  trackCodeLocked,
+  recordTrackCodeFailure,
   verifyMutationOrigin,
   verifyOpaqueSecret,
   verifyPassword,
@@ -37,6 +41,7 @@ import {
   getStoreAsync,
   invalidateStoreCache,
   newIncidentCode,
+  normalizeTrackCode,
   notifyAdmins,
   notifyPublishedAlert,
   pushNotification,
@@ -53,6 +58,11 @@ import { handleLiveRoutes } from "@/lib/server/liveApi";
 import { buildTrackingSteps, incidentJobStatus } from "@/lib/server/incidentWorkflow";
 import { handleDepartmentRoutes } from "@/lib/server/departmentApi";
 import { drainIncidentJobs, opportunisticDrainTask, recoverStalePendingIncidents } from "@/lib/server/incidentJobs";
+import { buildBriefingFacts, cachedBriefing, factsKey, generateBriefing } from "@/lib/server/alertBriefing";
+import { getDistrictWeather } from "@/lib/server/live/weather";
+import { getRecentEarthquakes } from "@/lib/server/live/earthquakes";
+import { DISTRICT_POINTS } from "@/lib/server/liveApi";
+import { getIntelligenceEngine } from "@/lib/server/intelligence";
 import { enqueueIncidentAnalysis } from "@/lib/server/jobs";
 import { formatCoords } from "@/lib/utils/location";
 import { getDbStatus, isDatabaseConfigured, sendAdminAccountAlert, type SyncScope } from "@/lib/server/supabaseDb";
@@ -1653,17 +1663,21 @@ async function handleInner(
     }
     const body = await readJson<{ code?: string; verification_code?: string }>(req);
     if (body instanceof NextResponse) return body;
-    const code = (body.code ?? "").trim().toUpperCase();
-    const pin = (body.verification_code ?? "").trim().toUpperCase();
-    if (!code) return err(422, "Reference ID is required");
+    const code = normalizeTrackCode(body.code ?? "");
+    const pin = (body.verification_code ?? "").trim().toUpperCase().replace(/\s+/g, "");
+    if (!code) return err(422, "Tracking number is required");
+    if (trackCodeLocked(code)) {
+      return err(429, "Too many wrong PINs for this tracking number. Please try again in an hour.");
+    }
 
-    const inc = store.incidents.find((i) => i.code.toUpperCase() === code);
+    const inc = store.incidents.find((i) => normalizeTrackCode(i.code) === code);
     const maybeUser = getOptionalUser(req, store);
     const isOwner = Boolean(maybeUser && inc && (inc.user_id === maybeUser.id || maybeUser.role === "admin"));
     const pinValid = Boolean(inc?.guest_secret_hash && pin && verifyOpaqueSecret(pin, inc.guest_secret_hash));
 
     if (!inc || (!isOwner && !pinValid)) {
-      return err(404, "No report matched that Reference ID and Verification PIN");
+      recordTrackCodeFailure(code);
+      return err(404, "No report matched that tracking number and PIN");
     }
 
     const district = inc.district_id ? store.districts.find((d) => d.id === inc.district_id) : null;
@@ -2033,7 +2047,7 @@ async function handleInner(
 
       const incId = store.nextId.incident++;
       const nowIso = new Date().toISOString();
-      const guestTrackingCode = !u ? generateGuestVerificationCode(8) : undefined;
+      const guestTrackingCode = !u ? generateGuestPin(4) : undefined;
       const reporterType: StoredIncident["reporter_type"] = u ? (u.role === "admin" ? "admin" : "citizen") : "guest";
       const mediaBlobs: StoredMedia[] = processed.map((m) => ({ ...m, id: store.nextId.media++, incident_id: incId }));
       const evidenceStatus = computeIncidentEvidenceStatus(mediaBlobs);
@@ -2283,6 +2297,71 @@ async function handleInner(
       addAudit(store, admin.id, "delete", "incident", iid, { code: inc.code });
       invalidateCache("incidents_public");
       return new NextResponse(null, { status: 204 });
+    }
+  }
+
+  // ---- AI SAFETY BRIEFING (Alerts page) ----
+  if (route === "alerts/ai-brief" && method === "GET") {
+    const rawId = req.nextUrl.searchParams.get("district_id");
+    const districtId = rawId ? Number(rawId) : null;
+    const district = districtId !== null ? store.districts.find((d) => d.id === districtId) ?? null : null;
+    if (districtId !== null && !district) return err(404, "District not found");
+    const staticMeta = district ? STATIC_DISTRICTS.find((d) => d.id === district.id) : undefined;
+    const scope = {
+      districtId: district?.id ?? null,
+      districtName: district?.name ?? null,
+      centroid: staticMeta ? { lat: staticMeta.centroid[1], lon: staticMeta.centroid[0] } : null,
+    };
+    const missing: string[] = [];
+    const [wx, eq] = await Promise.all([
+      getDistrictWeather(DISTRICT_POINTS).catch(() => {
+        missing.push("Open-Meteo weather");
+        return null;
+      }),
+      getRecentEarthquakes().catch(() => {
+        missing.push("USGS earthquakes");
+        return null;
+      }),
+    ]);
+    const nameById = new Map(store.districts.map((d) => [d.id, d.name]));
+    const alertsWithNames = store.alerts.map((a) => ({
+      ...a,
+      district_names: a.district_ids.map((id) => nameById.get(id)).filter((n): n is string => Boolean(n)),
+    }));
+    const facts = buildBriefingFacts({
+      alerts: alertsWithNames,
+      weather: wx?.data.districts ?? null,
+      quakes: eq?.data.events ?? null,
+      scope,
+    });
+    const key = factsKey(scope, facts);
+    const cached = cachedBriefing(key);
+    if (!cached && facts.length > 0) {
+      const ip = clientIp(req);
+      const u = getOptionalUser(req, store);
+      if (!aiRateOk(u ? u.id : `guest:${ip}`, store.aiConfig.rate_limit_per_minute)) {
+        return err(429, "Too many AI requests. Please wait a minute and try again.");
+      }
+    }
+    try {
+      const brief =
+        cached ??
+        (await generateBriefing({
+          scope,
+          facts,
+          sourcesMissing: missing,
+          engine: getIntelligenceEngine(),
+          overrides: overridesFromAiConfig(store.aiConfig),
+        }));
+      const res = noStoreJson(brief);
+      res.headers.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      return res;
+    } catch (e) {
+      console.error("[ai-brief]", e instanceof Error ? e.message : e);
+      return err(
+        503,
+        "The AI briefing is unavailable right now. Official alerts below are unaffected. No summary is shown instead of guessing."
+      );
     }
   }
 

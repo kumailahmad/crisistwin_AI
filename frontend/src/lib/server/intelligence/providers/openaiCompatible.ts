@@ -25,11 +25,19 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     const messages: Record<string, unknown>[] = [];
     if (req.system) messages.push({ role: "system", content: req.system });
     for (const m of req.messages) messages.push(toChatMessage(m));
+    const wanted = req.maxOutputTokens ?? 800;
+    const reasoning = isReasoningModel(model);
     return {
       model,
       messages,
       temperature: req.temperature ?? 0.2,
-      max_tokens: req.maxOutputTokens ?? 800,
+      // Reasoning models spend completion tokens on hidden reasoning first. With a small budget
+      // they ran out before writing any answer (empty reply, finish_reason=length), which is why
+      // the assistant "did not answer". Give them room for both and keep reasoning short.
+      max_tokens: reasoning ? wanted + REASONING_TOKEN_HEADROOM : wanted,
+      ...(reasoning && this.id === "groq" && /gpt-oss/i.test(model)
+        ? { reasoning_effort: "low", include_reasoning: false }
+        : {}),
       ...(req.json ? { response_format: { type: "json_object" } } : {}),
       ...(stream ? { stream: true } : {}),
     };
@@ -57,7 +65,11 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     const text = data.choices?.[0]?.message?.content?.trim() ?? "";
     if (!text) {
       const reason = data.choices?.[0]?.finish_reason;
-      throw new InvalidModelOutputError(`Empty response${reason ? ` (finish_reason=${reason})` : ""}`);
+      throw new InvalidModelOutputError(
+        reason === "length"
+          ? `Empty response: the model used its whole token budget before answering (finish_reason=length, model=${opts.model})`
+          : `Empty response${reason ? ` (finish_reason=${reason})` : ""}`
+      );
     }
     const usage: TokenUsage = {
       inputTokens: data.usage?.prompt_tokens ?? null,
@@ -83,6 +95,14 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     }
     return { stream: deltas(), model: opts.model };
   }
+}
+
+/** Extra completion tokens for models that reason before answering. */
+export const REASONING_TOKEN_HEADROOM = 1536;
+
+/** Models that produce hidden reasoning tokens before the visible answer. */
+export function isReasoningModel(model: string): boolean {
+  return /gpt-oss|deepseek-r1|qwen3|qwq|\bo[134](-|$)|magistral|reason/i.test(model);
 }
 
 function toChatMessage(m: AiMessage): Record<string, unknown> {

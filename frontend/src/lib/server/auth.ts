@@ -37,6 +37,29 @@ export function generateGuestVerificationCode(length = 8): string {
   return out;
 }
 
+/** Numeric PIN for guest report tracking (default 4 digits), easy to write down. */
+export function generateGuestPin(digits = 4): string {
+  let out = "";
+  for (let i = 0; i < digits; i++) out += String(crypto.randomInt(0, 10));
+  return out;
+}
+
+const trackCodeFails = new Map<string, number[]>();
+/** Per tracking number: after 8 wrong PINs in an hour, refuse further guesses for that report. */
+export function trackCodeLocked(code: string, now = Date.now()): boolean {
+  const recent = (trackCodeFails.get(code) ?? []).filter((t) => now - t < 3600_000);
+  trackCodeFails.set(code, recent);
+  return recent.length >= 8;
+}
+export function recordTrackCodeFailure(code: string, now = Date.now()): void {
+  const recent = (trackCodeFails.get(code) ?? []).filter((t) => now - t < 3600_000);
+  recent.push(now);
+  trackCodeFails.set(code, recent);
+  if (trackCodeFails.size > 5000) {
+    for (const [k, v] of trackCodeFails) if (!v.some((t) => now - t < 3600_000)) trackCodeFails.delete(k);
+  }
+}
+
 export function hashOpaqueToken(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
 }

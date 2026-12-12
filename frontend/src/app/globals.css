@@ -219,3 +219,23 @@ h1, h2, h3, h4 {
   .ct-aurora, .ct-twinkle { animation: none; }
   .ct-draw { animation: none; stroke-dashoffset: 0; }
 }
+
+/* Urdu: Naskh/Nastaliq fonts available on phones and PCs, larger line height for readability */
+html[lang="ur"] body,
+html[lang="ur"] .font-display,
+.ct-urdu {
+  font-family: var(--font-urdu, "Noto Naskh Arabic"), "Noto Naskh Arabic", "Noto Sans Arabic", "Urdu Typesetting", "Jameel Noori Nastaleeq", Tahoma, system-ui, sans-serif;
+  line-height: 1.7;
+}
+html[lang="ur"] .font-mono,
+html[lang="ur"] .tabular-nums {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+html[lang="ur"] .tracking-wider,
+html[lang="ur"] .tracking-widest,
+html[lang="ur"] [class*="tracking-[0."]:not(.font-mono) {
+  letter-spacing: 0;
+}
+html[lang="ur"] .uppercase {
+  text-transform: none;
+}

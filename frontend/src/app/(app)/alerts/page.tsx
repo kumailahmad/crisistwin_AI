@@ -10,6 +10,8 @@ import { alerts, districts } from "@/lib/services";
 import { STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
 import type { AlertItem } from "@/lib/types";
 import { slicePage } from "@/lib/utils/perf";
+import { AiBriefingCard } from "@/components/alerts/AiBriefingCard";
+import { useT } from "@/lib/i18n/LanguageContext";
 
 type AlertTab = "all" | "my_district" | "critical" | "high" | "resolved";
 
@@ -33,6 +35,7 @@ const TABS: { id: AlertTab; label: string }[] = [
 
 export default function CitizenAlertsPage() {
   const { demo } = useAuth();
+  const { t: tr } = useT();
   const ds = useAsync(() => districts.list().catch(() => STATIC_DISTRICT_OPTIONS), [], "districts", {
     initialData: STATIC_DISTRICT_OPTIONS,
     ttlMs: 300_000,
@@ -80,8 +83,8 @@ export default function CitizenAlertsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Public Emergency Alerts"
-        subtitle="Only verified official alerts published by emergency administrators are shown."
+        title={tr("Public Emergency Alerts")}
+        subtitle={tr("Only official, checked alerts are shown here.")}
         actions={
           <Select
             className="w-full sm:w-56"
@@ -90,9 +93,9 @@ export default function CitizenAlertsPage() {
               setManualDistrictId(e.target.value);
               if (e.target.value) loc.setSelectedDistrictId(Number(e.target.value));
             }}
-            aria-label="Filter alerts by district"
+            aria-label={tr("Filter alerts by district")}
           >
-            <option value="">All Balochistan districts</option>
+            <option value="">{tr("All Balochistan districts")}</option>
             {(ds.data ?? []).map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
@@ -102,9 +105,16 @@ export default function CitizenAlertsPage() {
         }
       />
 
+      {!demo && (
+        <AiBriefingCard
+          districtId={effectiveDistrictId ?? null}
+          districtName={(ds.data ?? []).find((d) => d.id === effectiveDistrictId)?.name ?? null}
+        />
+      )}
+
       {demo && (
         <Notice>
-          Preview mode does not connect to live alert feeds. Sign in with an account to receive verified district advisories.
+          {tr("Preview mode does not connect to live alert feeds. Sign in with an account to receive verified district advisories.")}
         </Notice>
       )}
 
@@ -121,13 +131,13 @@ export default function CitizenAlertsPage() {
               setVisibleCount(15);
             }}
             className={cn(
-              "min-h-[42px] rounded-xl border px-4 py-2 text-xs font-semibold transition",
+              "min-h-[44px] rounded-xl border px-4 py-2 text-sm font-semibold transition",
               tab === t.id
                 ? "border-[#21C7D9] bg-[#21C7D9]/15 text-[#0b7280] dark:text-[#21C7D9]"
                 : "border-ct-border bg-ct-surface text-ct-secondary hover:border-[#21C7D9]/50 hover:text-ct-text"
             )}
           >
-            {t.label}
+            {tr(t.label)}
           </button>
         ))}
       </div>
@@ -141,11 +151,11 @@ export default function CitizenAlertsPage() {
         <Card>
           <EmptyState
             icon={<ShieldCheck className="h-5 w-5" />}
-            title="No new verified emergency alerts in your area."
+            title={tr("No new verified emergency alerts in your area.")}
             text={
               tab === "resolved"
-                ? "There are no expired or resolved official alerts recorded yet."
-                : "Official alerts published by PDMA or platform administrators will appear here."
+                ? tr("There are no expired or resolved official alerts recorded yet.")
+                : tr("Official alerts published by PDMA or platform administrators will appear here.")
             }
           />
         </Card>
@@ -161,8 +171,8 @@ export default function CitizenAlertsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={sev.tone}>{sev.label}</Badge>
-                      {resolved && <Badge tone="neutral">Resolved</Badge>}
+                      <Badge tone={sev.tone}>{tr(sev.label)}</Badge>
+                      {resolved && <Badge tone="neutral">{tr("Resolved")}</Badge>}
                       <span className="text-xs font-medium capitalize text-ct-muted">
                         {a.hazard_type.replace(/_/g, " ")}
                       </span>
@@ -172,15 +182,15 @@ export default function CitizenAlertsPage() {
                       {a.title}
                     </h2>
                     <p className="mt-1 text-xs font-medium text-ct-secondary">
-                      Affected district:{" "}
+                      {tr("Affected district")}:{" "}
                       {a.district_names?.length
                         ? a.district_names.join(", ")
-                        : "Province-wide (Balochistan)"}
+                        : tr("Province-wide (Balochistan)")}
                     </p>
                   </div>
                   {a.published_at && (
                     <span className="text-xs text-ct-muted tabular-nums">
-                      Published {fmtDate(a.published_at)}
+                      {tr("Published")} {fmtDate(a.published_at)}
                     </span>
                   )}
                 </div>
@@ -191,7 +201,7 @@ export default function CitizenAlertsPage() {
 
                 <div className="mt-4 rounded-xl border border-ct-border bg-ct-soft p-3.5 text-xs">
                   <p className="font-bold uppercase tracking-wider text-[#0b8a99] dark:text-[#21C7D9]">
-                    Safety Instructions
+                    {tr("Safety Instructions")}
                   </p>
                   <p className="mt-1 whitespace-pre-wrap text-sm text-ct-text">
                     {a.safety_instructions}
@@ -199,9 +209,9 @@ export default function CitizenAlertsPage() {
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ct-muted">
-                  <span>Source: {a.source}</span>
+                  <span>{tr("Source")}: {a.source}</span>
                   {a.expires_at && (
-                    <span className="tabular-nums">Expires: {fmtDate(a.expires_at)}</span>
+                    <span className="tabular-nums">{tr("Expires")}: {fmtDate(a.expires_at)}</span>
                   )}
                 </div>
               </Card>
@@ -210,7 +220,7 @@ export default function CitizenAlertsPage() {
           {paged.hasMore && (
             <div className="flex justify-center pt-1">
               <Button variant="outline" size="sm" onClick={() => setVisibleCount((n) => n + 15)}>
-                Show more alerts ({paged.remaining} remaining)
+                {tr("Show more alerts ({n} remaining)", { n: paged.remaining })}
               </Button>
             </div>
           )}

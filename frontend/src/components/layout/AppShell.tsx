@@ -34,6 +34,7 @@ import { attachAndroidBackHandler } from "@/lib/native/capacitor";
 import { useTheme } from "@/lib/theme/ThemeContext";
 import { STATIC_DISTRICT_OPTIONS, findStaticDistrictName } from "@/lib/data/districtsStatic";
 import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
+import { LanguageToggle, useT } from "@/lib/i18n/LanguageContext";
 
 const CITIZEN_NAV = [
   { href: "/", label: "Home", mobileLabel: "Home", icon: Home },
@@ -60,6 +61,7 @@ const TECHNICAL_ROUTES = ["/risk", "/simulations", "/reports", "/map"];
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { t } = useT();
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -176,8 +178,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const locationLabel = activeDistrictName
     ? activeDistrictName
     : loc.lat !== null
-      ? "GPS Active"
-      : "Balochistan";
+      ? t("GPS Active")
+      : t("Balochistan");
 
   const isNavActive = (href: string) => {
     if (href === "/") return path === "/" || path === "/dashboard";
@@ -198,7 +200,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         href="#main"
         className="sr-only z-[5000] rounded-lg bg-[#21C7D9] px-4 py-2 font-semibold text-[#0B1424] focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
       >
-        Skip to content
+        {t("Skip to content")}
       </a>
 
       {/* Right-side Slide-Over Quick Menu Drawer */}
@@ -247,7 +249,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               >
                 <Icon className="h-[18px] w-[18px] shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate">{t(item.label)}</span>
               </Link>
             );
           })}
@@ -295,7 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-ct-border px-3 py-1.5 text-xs font-medium text-ct-secondary hover:border-[#21C7D9]"
           >
             {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            {theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            {theme === "dark" ? t("Switch to Light Mode") : t("Switch to Dark Mode")}
           </button>
 
           {user ? (
@@ -315,7 +317,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-ct-border px-3 py-1.5 text-xs font-medium text-ct-secondary hover:border-[#DC454D]/50 hover:text-[#DC454D]"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                Sign out
+                {t("Sign out")}
               </button>
             </>
           ) : (
@@ -324,7 +326,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B1424] px-3 py-2 text-xs font-semibold text-white dark:bg-[#21C7D9] dark:text-[#0B1424]"
             >
               <LogIn className="h-3.5 w-3.5" />
-              Sign In / Create Account
+              {t("Sign In / Create Account")}
             </Link>
           )}
         </div>
@@ -369,7 +371,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     )}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <span>{t(item.label)}</span>
                   </Link>
                 );
               })}
@@ -430,6 +432,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                 </button>
+
+                <LanguageToggle />
 
                 <Link
                   href="/notifications"
@@ -546,9 +550,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                aria-label={item.label}
+                aria-label={t(item.label)}
                 className={cn(
-                  "flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition",
+                  "flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition",
                   active
                     ? "font-semibold text-[#0b8a99] dark:text-[#21C7D9]"
                     : hot
@@ -556,8 +560,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       : "text-ct-muted hover:text-ct-text"
                 )}
               >
-                <Icon className="h-5 w-5" />
-                <span className="truncate">{item.mobileLabel}</span>
+                <Icon className="h-6 w-6" />
+                <span className="truncate">{t(item.mobileLabel)}</span>
               </Link>
             );
           })}

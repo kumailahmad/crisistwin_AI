@@ -820,14 +820,28 @@ export function notifyPublishedAlert(store: Store, alert: AlertItem): number {
   return delivered;
 }
 
+/** Easy to read aloud and type: no 0/O, 1/I/L, 2/Z, 5/S, 8/B look-alikes. */
+export const TRACK_CODE_ALPHABET = "ACDEFHJKMNPRTUVWXY3479";
+
+/** Short public tracking number for a report, 5 characters (e.g. "K7RX4"). */
 export function newIncidentCode(store: Store): string {
-  const now = new Date();
-  const yy = String(now.getUTCFullYear()).slice(-2);
-  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(now.getUTCDate()).padStart(2, "0");
-  for (let i = 0; i < 10; i++) {
-    const code = `CT-${yy}${mm}${dd}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
-    if (!store.incidents.some((inc) => inc.code === code)) return code;
+  const make = (len: number) => {
+    let out = "";
+    for (let i = 0; i < len; i++) out += TRACK_CODE_ALPHABET[crypto.randomInt(0, TRACK_CODE_ALPHABET.length)];
+    return out;
+  };
+  const taken = new Set(store.incidents.map((inc) => normalizeTrackCode(inc.code)));
+  for (let i = 0; i < 40; i++) {
+    const code = make(5);
+    if (!taken.has(code)) return code;
   }
-  return `CT-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+  for (;;) {
+    const code = make(7);
+    if (!taken.has(code)) return code;
+  }
+}
+
+/** Compare tracking numbers ignoring case, spaces and dashes (older codes look like CT-261126-A1B2). */
+export function normalizeTrackCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }

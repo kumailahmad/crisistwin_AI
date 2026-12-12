@@ -117,6 +117,9 @@ export const users = {
 };
 
 export const alerts = {
+  /** AI summary of official alerts, forecast watches and recent quakes. Real AI or an error, never invented. */
+  aiBrief: (districtId: number | null) =>
+    api<import("@/lib/server/alertBriefing").Briefing>(`/alerts/ai-brief${districtId ? `?district_id=${districtId}` : ""}`),
   list: async (p: { district_id?: number; all?: boolean; include_expired?: boolean } = {}): Promise<AlertItem[]> => {
     const qs = new URLSearchParams();
     if (p.district_id) qs.set("district_id", String(p.district_id));

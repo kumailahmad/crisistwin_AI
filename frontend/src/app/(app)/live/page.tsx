@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useT } from "@/lib/i18n/LanguageContext";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -43,13 +44,16 @@ const Map3D = dynamic(() => import("@/components/live/Balochistan3DMap"), {
   loading: () => <Skeleton className="h-full w-full rounded-none" />,
 });
 
-function ago(iso: string | undefined, now: number): string {
+type TFn = (en: string, vars?: Record<string, string | number>) => string;
+const identity: TFn = (en, vars) => (vars ? en.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? "")) : en);
+
+function ago(iso: string | undefined, now: number, t: TFn = identity): string {
   if (!iso) return "";
   const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
+  if (s < 60) return t("just now");
+  if (s < 3600) return t("{n} min ago", { n: Math.round(s / 60) });
+  if (s < 86400) return t("{n} h ago", { n: Math.round(s / 3600) });
+  return t("{n} d ago", { n: Math.round(s / 86400) });
 }
 
 function useAutoRefresh(reload: () => void, everyMs: number) {
@@ -150,6 +154,7 @@ function DistrictSheet({ w, onClose }: { w: DistrictWeather; onClose: () => void
 
 export default function LivePage() {
   const now = useNow();
+  const { t } = useT();
   const weatherQ = useAsync(() => live.weather(), [], "live-weather", { ttlMs: 5 * 60_000 });
   const quakesQ = useAsync(() => live.earthquakes(), [], "live-quakes", { ttlMs: 3 * 60_000 });
   const overviewQ = useAsync(() => live.overview(), [], "live-overview", { ttlMs: 60_000 });
@@ -208,7 +213,7 @@ export default function LivePage() {
   }, [overviewQ.data]);
   const selectedWeather = weather.find((w) => w.district === selected);
 
-  const placeName = hereQ.data?.place.district ?? (hasGps ? (hereQ.data && !hereQ.data.place.in_balochistan ? "Outside Balochistan" : "Your area") : chosen?.name ?? "");
+  const placeName = hereQ.data?.place.district ?? (hasGps ? (hereQ.data && !hereQ.data.place.in_balochistan ? t("Outside Balochistan") : t("Your area")) : chosen?.name ?? "");
   const placeWeather: DistrictWeather | null = hasGps ? (hereQ.data?.data ?? null) : chosen ? (weather.find((w) => w.district === chosen.name) ?? null) : null;
   const placePoint = hasGps
     ? { lat: gpsLat as number, lon: gpsLon as number }
@@ -251,15 +256,15 @@ export default function LivePage() {
       <header className="flex flex-wrap items-end justify-between gap-3 px-1">
         <div>
           <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-            <span className="ct-live-dot" aria-hidden /> Live
+            <span className="ct-live-dot" aria-hidden /> {t("Live")}
           </p>
           <h1 className="text-2xl font-extrabold tracking-tight text-ct-text sm:text-3xl">
-            {scope === "here" && hasPlace ? "Your place right now" : "Balochistan right now"}
+            {scope === "here" && hasPlace ? t("Your place right now") : t("Balochistan right now")}
           </h1>
           <p className="text-sm text-ct-muted">
             {scope === "here" && hasPlace
-              ? "Live weather, nearby earthquakes and alerts for where you are. Updates on its own."
-              : `Weather for all ${STATIC_DISTRICTS.length} districts, recent earthquakes and verified reports. Updates on its own.`}
+              ? t("Weather, earthquakes and alerts where you are. Updates by itself.")
+              : t("Weather for all {n} districts, earthquakes and verified reports. Updates by itself.", { n: STATIC_DISTRICTS.length })}
           </p>
         </div>
         {scope === "all" && hasPlace && (
@@ -268,34 +273,34 @@ export default function LivePage() {
             onClick={() => setScope("here")}
             className="inline-flex items-center gap-1.5 rounded-full border border-ct-border bg-ct-surface px-3 py-1.5 text-xs font-semibold text-ct-text hover:bg-ct-soft"
           >
-            <MapPin className="h-3.5 w-3.5" aria-hidden /> Back to {chosen && !hasGps ? chosen.name : "my place"}
+            <MapPin className="h-3.5 w-3.5" aria-hidden /> {t("Back to")} {chosen && !hasGps ? chosen.name : t("my place")}
           </button>
         )}
         <p className="w-full text-xs text-ct-muted sm:w-auto">
           {scope === "here" && hasGps
             ? hereQ.data
-              ? `Updated ${ago(hereQ.data.fetched_at, now)}${hereQ.data.stale ? " · source unreachable, showing last data" : ""}`
+              ? `${t("Updated")} ${ago(hereQ.data.fetched_at, now, t)}${hereQ.data.stale ? ` · ${t("source unreachable, showing last data")}` : ""}`
               : hereQ.error
-                ? "Weather source unreachable, retrying automatically"
-                : "Loading weather…"
+                ? t("Weather source unreachable, retrying automatically")
+                : t("Loading weather…")
             : fetchedAt
-              ? `Weather updated ${ago(fetchedAt, now)}${weatherQ.data?.stale ? " · source unreachable, showing last data" : ""}`
+              ? `${t("Updated")} ${ago(fetchedAt, now, t)}${weatherQ.data?.stale ? ` · ${t("source unreachable, showing last data")}` : ""}`
               : weatherQ.error
-                ? "Weather source unreachable, retrying automatically"
-                : "Loading weather…"}
+                ? t("Weather source unreachable, retrying automatically")
+                : t("Loading weather…")}
         </p>
       </header>
 
       {scope === "here" &&
         (hasPlace ? (
           <MyPlaceCard
-            placeName={placeName || "Your area"}
-            sourceLabel={hasGps ? "Your location" : "Your district"}
+            placeName={placeName || t("Your area")}
+            sourceLabel={hasGps ? t("Your location") : t("Your district")}
             weather={placeWeather}
             loading={hasGps ? hereQ.loading : !weatherQ.data && !weatherQ.error}
             error={hasGps ? hereQ.error : weatherQ.error}
             nearby={nearby}
-            updatedLabel={hereFetchedAt ? `Updated ${ago(hereFetchedAt, now)}` : "Loading live data…"}
+            updatedLabel={hereFetchedAt ? `${t("Updated")} ${ago(hereFetchedAt, now, t)}` : t("Loading live data…")}
             onShowAll={() => setScope("all")}
             onUseGps={useGps}
             locating={locating}
@@ -347,7 +352,7 @@ export default function LivePage() {
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" aria-hidden />
-                  {m === "temperature" ? "Temp" : m === "rain" ? "Rain" : "Wind"}
+                  {m === "temperature" ? t("Temp") : m === "rain" ? t("Rain") : t("Wind")}
                 </button>
               );
             })}
@@ -369,9 +374,9 @@ export default function LivePage() {
                 "flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold backdrop-blur",
                 rotate ? "bg-cyan-400 text-slate-900" : "bg-black/55 text-white"
               )}
-              aria-label="Slowly rotate the map"
+              aria-label={t("Slowly rotate the map")}
             >
-              <RotateCw className="h-3.5 w-3.5" aria-hidden /> Orbit
+              <RotateCw className="h-3.5 w-3.5" aria-hidden /> {t("Orbit")}
             </button>
           </div>
         </div>
@@ -422,7 +427,7 @@ export default function LivePage() {
           }}
           className="flex w-full items-center justify-center gap-2 rounded-2xl border border-ct-border bg-ct-surface py-3 text-sm font-semibold text-ct-text shadow-sm hover:bg-ct-soft"
         >
-          <Globe2 className="h-4 w-4" aria-hidden /> More: show all of Balochistan
+          <Globe2 className="h-4 w-4" aria-hidden /> {t("More: show all of Balochistan")}
         </button>
       )}
 
@@ -438,7 +443,7 @@ export default function LivePage() {
           <Card key={s.label} className="p-4">
             <s.Icon className={cn("h-5 w-5", s.tone)} aria-hidden />
             <p className="mt-2 text-2xl font-extrabold tabular-nums text-ct-text">{s.value ?? "–"}</p>
-            <p className="text-xs text-ct-muted">{s.href ? <Link href={s.href} className="hover:underline">{s.label}</Link> : s.label}</p>
+            <p className="text-xs text-ct-muted">{s.href ? <Link href={s.href} className="hover:underline">{t(s.label)}</Link> : t(s.label)}</p>
           </Card>
         ))}
       </div>
@@ -459,7 +464,7 @@ export default function LivePage() {
                   className={cn("rounded-2xl border border-ct-border bg-gradient-to-br to-transparent p-3 text-left", r.tone)}
                 >
                   <r.Icon className="h-4 w-4 text-ct-secondary" aria-hidden />
-                  <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-ct-muted">{r.label}</p>
+                  <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-ct-muted">{t(r.label)}</p>
                   <p className="truncate text-sm font-bold text-ct-text">{r.w?.district ?? "–"}</p>
                   <p className="text-lg font-extrabold tabular-nums text-ct-text">
                     {r.v === null || r.v === undefined ? "–" : Math.round(r.v)}
@@ -472,7 +477,7 @@ export default function LivePage() {
 
           <Card>
             <CardHeader
-              title="All districts"
+              title={t("All districts")}
               subtitle={weatherQ.data ? weatherQ.data.data.note : "Loading live weather from Open-Meteo…"}
             />
             {weatherQ.error && !weatherQ.data ? (
@@ -530,10 +535,10 @@ export default function LivePage() {
           )}
 
           <Card>
-            <CardHeader title="Weather watches" subtitle="Computed from the forecast. Not an official PMD warning." />
+            <CardHeader title={t("Weather watches")} subtitle={t("Computed from the forecast. Not an official PMD warning.")} />
             {watches.length === 0 ? (
               <div className="p-5">
-                <EmptyState title={weatherQ.data ? "Nothing notable forecast" : "Waiting for weather"} text="Heavy rain, extreme heat, strong wind and storms in the next 3 days appear here." />
+                <EmptyState title={weatherQ.data ? t("Nothing notable forecast") : t("Waiting for weather")} text={t("Heavy rain, extreme heat, strong wind and storms in the next 3 days appear here.")} />
               </div>
             ) : (
               <ul className="divide-y divide-ct-border">
@@ -561,7 +566,7 @@ export default function LivePage() {
 
           <Card>
             <CardHeader
-              title="Recent earthquakes"
+              title={t("Recent earthquakes")}
               subtitle={quakesQ.data ? `USGS, M${quakesQ.data.data.min_magnitude}+ in and around Balochistan, last ${quakesQ.data.data.window_days} days` : "Loading from USGS…"}
             />
             {quakesQ.error && !quakesQ.data ? (
@@ -572,7 +577,7 @@ export default function LivePage() {
               <Skeleton className="m-5 h-24" />
             ) : quakes.length === 0 ? (
               <div className="p-5">
-                <EmptyState title="No earthquakes recorded" text="USGS has no M2.5+ events in this area for the last 30 days." />
+                <EmptyState title={t("No earthquakes recorded")} text={t("USGS has no M2.5+ events in this area for the last 30 days.")} />
               </div>
             ) : (
               <ul className="divide-y divide-ct-border">

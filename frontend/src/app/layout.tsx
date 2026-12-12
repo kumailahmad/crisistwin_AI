@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { Noto_Naskh_Arabic } from "next/font/google";
+import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth/AuthContext";
 import { ToastProvider } from "@/components/ui";
@@ -12,6 +14,15 @@ import {
   buildStructuredDataJsonLd,
 } from "@/lib/seo";
 import { ThemeProvider } from "@/lib/theme/ThemeContext";
+
+// Urdu script font. Only the Arabic-script subset is used, so English pages download nothing extra.
+const urduFont = Noto_Naskh_Arabic({
+  subsets: ["arabic"],
+  weight: ["400", "600", "700"],
+  display: "swap",
+  preload: false,
+  variable: "--font-urdu",
+});
 
 export const viewport: Viewport = {
   themeColor: "#0B1424",
@@ -101,7 +112,7 @@ const STRUCTURED_DATA_JSON = buildStructuredDataJsonLd();
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={urduFont.variable}>
       <body>
         <script
           type="application/ld+json"
@@ -109,11 +120,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: STRUCTURED_DATA_JSON }}
         />
         <ThemeProvider>
+          <LanguageProvider>
           <PWAProvider>
             <AuthProvider>
               <ToastProvider>{children}</ToastProvider>
             </AuthProvider>
           </PWAProvider>
+          </LanguageProvider>
         </ThemeProvider>
       </body>
     </html>
