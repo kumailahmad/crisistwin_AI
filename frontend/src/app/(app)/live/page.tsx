@@ -25,6 +25,8 @@ import {
   Thermometer,
   Wind,
   X,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { Badge, Card, CardHeader, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -168,6 +170,21 @@ export default function LivePage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [threeD, setThreeD] = useState(true);
   const [rotate, setRotate] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  // Full-screen map: lock page scroll and close with the Back/Escape key.
+  useEffect(() => {
+    if (!expanded) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.body.classList.add("ct-map-full");
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setExpanded(false);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      document.body.classList.remove("ct-map-full");
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [expanded]);
   const [scope, setScope] = useState<"here" | "all">("here");
 
   // ---- "My place": GPS (with permission) or the district the user picked. Never guessed. ----
@@ -318,25 +335,16 @@ export default function LivePage() {
           />
         ))}
 
-      <section className="relative -mx-4 overflow-hidden border-y border-ct-border bg-[#0b1220] sm:mx-0 sm:rounded-3xl sm:border">
-        <div className="h-[64vh] min-h-[420px] sm:h-[560px]">
-          <Map3D
-            weather={weather}
-            quakes={quakes}
-            incidents={mapIncidents}
-            alertDistrictNames={alertNames}
-            metric={metric}
-            selected={selected}
-            onSelect={setSelected}
-            threeD={threeD}
-            autoRotate={rotate && !(scope === "here" && hasGps)}
-            focus={focus}
-            userPoint={hasGps ? { lat: gpsLat as number, lon: gpsLon as number } : null}
-          />
-        </div>
-
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-center gap-2 p-3 pr-3 sm:pr-14">
-          <div className="pointer-events-auto flex rounded-full bg-black/55 p-1 backdrop-blur" role="tablist" aria-label="Map layer">
+      <section
+        aria-label={t("Live 3D map")}
+        className={cn(
+          expanded
+            ? "fixed inset-0 z-[3000] !mt-0 flex flex-col bg-[#0b1220]"
+            : "rounded-3xl border border-ct-border bg-gradient-to-b from-[#0b1220] to-[#13233f] p-3 sm:p-5"
+        )}
+      >
+        <div className={cn("flex flex-wrap items-center gap-2", expanded ? "p-3 pt-[max(0.75rem,env(safe-area-inset-top))]" : "mb-3")}>
+          <div className="flex rounded-full bg-black/45 p-1 backdrop-blur" role="tablist" aria-label="Map layer">
             {(Object.keys(RAMPS) as MapMetric[]).map((m) => {
               const Icon = m === "temperature" ? Thermometer : m === "rain" ? CloudRain : Wind;
               return (
@@ -347,7 +355,7 @@ export default function LivePage() {
                   aria-selected={metric === m}
                   onClick={() => setMetric(m)}
                   className={cn(
-                    "flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition",
+                    "flex min-h-[36px] items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition",
                     metric === m ? "bg-white text-slate-900" : "text-white/85 hover:text-white"
                   )}
                 >
@@ -357,59 +365,108 @@ export default function LivePage() {
               );
             })}
           </div>
-          <div className="pointer-events-auto flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => setThreeD((v) => !v)}
-              aria-pressed={threeD}
-              className="flex items-center gap-1 rounded-full bg-black/55 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur"
-            >
-              <Box className="h-3.5 w-3.5" aria-hidden /> {threeD ? "3D" : "2D"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setRotate((v) => !v)}
-              aria-pressed={rotate}
-              className={cn(
-                "flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold backdrop-blur",
-                rotate ? "bg-cyan-400 text-slate-900" : "bg-black/55 text-white"
-              )}
-              aria-label={t("Slowly rotate the map")}
-            >
-              <RotateCw className="h-3.5 w-3.5" aria-hidden /> {t("Orbit")}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setThreeD((v) => !v)}
+            aria-pressed={threeD}
+            className="flex min-h-[36px] items-center gap-1 rounded-full bg-black/45 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur"
+          >
+            <Box className="h-3.5 w-3.5" aria-hidden /> {threeD ? "3D" : "2D"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setRotate((v) => !v)}
+            aria-pressed={rotate}
+            className={cn(
+              "flex min-h-[36px] items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold backdrop-blur",
+              rotate ? "bg-cyan-400 text-slate-900" : "bg-black/45 text-white"
+            )}
+            aria-label={t("Slowly rotate the map")}
+          >
+            <RotateCw className="h-3.5 w-3.5" aria-hidden /> {t("Orbit")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="ms-auto flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-slate-900 shadow"
+          >
+            {expanded ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
+            {expanded ? t("Close") : t("Full screen")}
+          </button>
         </div>
 
-        <div className="pointer-events-none absolute bottom-0 left-0 m-3 mb-14 rounded-2xl bg-black/60 p-2.5 sm:mb-3 text-[11px] text-white backdrop-blur">
-          <p className="mb-1 font-semibold">
-            {ramp.label} ({ramp.unit})
-          </p>
+        <div className={cn(expanded ? "relative min-h-0 flex-1" : "flex flex-col items-center gap-4 lg:flex-row lg:items-center lg:justify-center lg:gap-10")}>
           <div
-            className="h-2 w-40 rounded-full"
-            style={{ background: `linear-gradient(90deg, ${ramp.stops.map(([, c]) => c).join(",")})` }}
-            aria-hidden
-          />
-          <div className="mt-0.5 flex w-40 justify-between tabular-nums text-white/80">
-            <span>{ramp.stops[0][0]}</span>
-            <span>{ramp.stops[ramp.stops.length - 1][0]}+</span>
+            className={cn(
+              "relative",
+              expanded
+                ? "h-full w-full"
+                : "aspect-square w-[min(100%,26rem)] overflow-hidden rounded-full shadow-[0_0_0_6px_rgba(33,199,217,0.18),0_25px_60px_-15px_rgba(0,0,0,0.6)] ring-2 ring-cyan-300/50 sm:w-[min(100%,34rem)]"
+            )}
+            style={expanded ? undefined : { WebkitMaskImage: "-webkit-radial-gradient(white, black)" }}
+          >
+              <Map3D
+                weather={weather}
+                quakes={quakes}
+                incidents={mapIncidents}
+                alertDistrictNames={alertNames}
+                metric={metric}
+                selected={selected}
+                onSelect={setSelected}
+                threeD={threeD}
+                autoRotate={rotate && !(scope === "here" && hasGps)}
+                focus={focus}
+                userPoint={hasGps ? { lat: gpsLat as number, lon: gpsLon as number } : null}
+                expanded={expanded}
+                round={!expanded}
+              />
+            {expanded && selectedWeather && (
+              <div className="absolute inset-x-3 top-3 z-10 max-h-[60%] overflow-y-auto rounded-2xl bg-ct-surface p-4 shadow-xl sm:inset-x-auto sm:end-3 sm:w-80">
+                <DistrictSheet w={selectedWeather} onClose={() => setSelected(null)} />
+              </div>
+            )}
+            {weatherQ.error && !weatherQ.data && !(scope === "here" && hasGps) && (
+              <div className="absolute inset-x-[15%] top-1/3 rounded-xl bg-red-950/85 p-3 text-center text-xs text-red-100">{weatherQ.error}</div>
+            )}
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-white/85">
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-full bg-orange-400" /> Earthquake
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-full bg-red-500" /> Verified report
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-0.5 w-3 bg-red-500" /> Active alert
-            </span>
+
+          <div className={cn("text-[11px] text-white", expanded ? "pointer-events-none absolute bottom-0 start-0 m-3 mb-[max(0.75rem,env(safe-area-inset-bottom))] rounded-2xl bg-black/60 p-2.5 backdrop-blur" : "w-full max-w-xs rounded-2xl bg-black/30 p-3")}>
+            <p className="mb-1 font-semibold">
+              {ramp.label} ({ramp.unit})
+            </p>
+            <div
+              className="h-2 w-40 rounded-full"
+              style={{ background: `linear-gradient(90deg, ${ramp.stops.map(([, c]) => c).join(",")})` }}
+              aria-hidden
+            />
+            <div className="mt-0.5 flex w-40 justify-between tabular-nums text-white/80" dir="ltr">
+              <span>{ramp.stops[0][0]}</span>
+              <span>{ramp.stops[ramp.stops.length - 1][0]}+</span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-white/85">
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-2 w-2 rounded-full bg-orange-400" /> {t("Earthquake")}
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-2 w-2 rounded-full bg-red-500" /> {t("Verified report")}
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-0.5 w-3 bg-red-500" /> {t("Active alert")}
+              </span>
+            </div>
+            {!expanded && (
+              <p className="mt-2 text-white/70">{t("Two fingers move the map. One finger scrolls the page.")}</p>
+            )}
           </div>
         </div>
 
-        {weatherQ.error && !weatherQ.data && !(scope === "here" && hasGps) && (
-          <div className="absolute inset-x-3 top-[6.5rem] rounded-xl bg-red-950/85 sm:top-16 p-3 text-xs text-red-100">{weatherQ.error}</div>
-        )}
+        <p className={cn("text-[10px] leading-snug text-white/55", expanded ? "px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1" : "mt-3 text-center")}>
+          Terrain: AWS Terrain Tiles (Mapzen) · Imagery © Esri, Maxar, Earthstar Geographics · © OpenFreeMap © OpenMapTiles ©{" "}
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">
+            OpenStreetMap
+          </a>{" "}
+          contributors · MapLibre
+        </p>
       </section>
 
       {selectedWeather && (

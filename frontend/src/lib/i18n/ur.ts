@@ -332,4 +332,9 @@ export const UR: Record<string, string> = {
   "Assigned to": "حوالے:",
   "Not dispatched.": "روانہ نہیں کیا گیا۔",
   "Not assigned yet.": "ابھی کسی کے حوالے نہیں۔",
+  Close: "بند کریں",
+  "Full screen": "پوری اسکرین",
+  "Verified report": "تصدیق شدہ رپورٹ",
+  "Active alert": "فعال الرٹ",
+  "Two fingers move the map. One finger scrolls the page.": "دو انگلیوں سے نقشہ ہلائیں۔ ایک انگلی سے صفحہ اسکرول کریں۔",
 };
