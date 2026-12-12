@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./errors";
 export {
+  LEGACY_STORED_MODEL_DEFAULTS,
   MODEL_DEFAULTS,
   applyOverrides,
   describeSettings,

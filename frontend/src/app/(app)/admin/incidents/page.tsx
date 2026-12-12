@@ -1,4 +1,6 @@
 "use client";
+import { AiAssessmentPanel } from "@/components/incidents/AiAssessmentPanel";
+import { IncidentTypeLabel } from "@/components/incidents/IncidentTypeIcon";
 import { useState } from "react";
 import { Archive, CheckCircle2, Clock, ExternalLink, Flag, Inbox, MapPin, ShieldCheck, Trash2, Truck, XCircle } from "lucide-react";
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, StatCard, Textarea, useToast } from "@/components/ui";
@@ -173,7 +175,7 @@ export default function AdminIncidents() {
                   </div>
                 </div>
                 <p className="mt-2 font-medium text-white">
-                  {t(i.type)?.emoji} {t(i.type)?.label}
+                  <IncidentTypeLabel type={i.type} />
                 </p>
                 <p className="mt-1 line-clamp-2 text-sm text-slate-400">{i.description}</p>
                 <p className="mt-2 flex items-center gap-1 text-[11px] text-slate-500">
@@ -212,12 +214,8 @@ export default function AdminIncidents() {
                 )}
                 {!!sel.flag_count && <Badge tone="amber">{sel.flag_count} citizen flag(s)</Badge>}
               </div>
-              {sel.ai_image_summary && (
-                <p className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">
-                  AI Vision: {sel.ai_image_summary}
-                </p>
-              )}
-            <p className="whitespace-pre-wrap text-slate-200">{sel.description}</p>
+            <p className="whitespace-pre-wrap text-ct-text">{sel.description}</p>
+            <AiAssessmentPanel incidentId={sel.id} />
             <dl className="grid gap-2 rounded-xl border border-line bg-ink-900 p-3 text-xs sm:grid-cols-2">
               <div>
                 <dt className="text-slate-500">Location</dt>

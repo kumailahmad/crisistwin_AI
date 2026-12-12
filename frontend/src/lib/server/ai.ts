@@ -7,6 +7,7 @@ import type { AiConfig, AssistantLanguage } from "@/lib/types";
 import {
   AiProvidersFailedError,
   AiUnavailableError,
+  LEGACY_STORED_MODEL_DEFAULTS,
   getIntelligenceEngine,
   type EngineOverrides,
   type ProviderId,
@@ -28,13 +29,6 @@ export class AIUnavailable extends Error {}
 export class AIFailure extends Error {}
 
 /**
- * Model names that older versions of this app stored automatically as defaults. Providers have
- * since retired them, so a stored value equal to one of these is treated as "use the server
- * configuration" rather than sent to the provider.
- */
-const LEGACY_STORED_DEFAULTS = new Set(["llama-3.3-70b-versatile", "gemini-2.0-flash", "llama-3.1-8b-instant"]);
-
-/**
  * Translate the stored admin AI settings into engine overrides. A specific provider preference
  * pins the provider; a model name is applied to the provider it belongs to.
  */
@@ -45,7 +39,7 @@ export function overridesFromAiConfig(cfg?: AiConfig): EngineOverrides | undefin
     overrides.textOrder = [cfg.provider_preference];
   }
   const model = cfg.model?.trim();
-  if (model && !LEGACY_STORED_DEFAULTS.has(model)) {
+  if (model && !LEGACY_STORED_MODEL_DEFAULTS.has(model)) {
     const owner: ProviderId =
       cfg.provider_preference === "gemini" || (cfg.provider_preference === "auto" && model.startsWith("gemini"))
         ? "gemini"

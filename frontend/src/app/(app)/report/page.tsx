@@ -1,4 +1,5 @@
 "use client";
+import { IncidentTypeIcon } from "@/components/incidents/IncidentTypeIcon";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -692,9 +693,7 @@ export default function ReportEmergencyPage() {
                           : "border-ct-border bg-ct-surface text-ct-secondary hover:border-[#21C7D9]/60 hover:text-ct-text"
                       )}
                     >
-                      <span className="text-2xl" aria-hidden>
-                        {t.emoji}
-                      </span>
+                      <IncidentTypeIcon type={t.value} className="h-6 w-6" />
                       <span>{t.label}</span>
                     </button>
                   ))}

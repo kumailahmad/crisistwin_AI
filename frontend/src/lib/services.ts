@@ -3,6 +3,9 @@ import { isDemo } from "@/lib/auth/token";
 import { assess, DISCLAIMER as RISK_DISCLAIMER } from "@/lib/demo/riskEngine";
 import { demoStore } from "@/lib/demo/store";
 import type {
+  AiEngineStatus,
+  AiEngineTestResult,
+  IncidentAiAssessment,
   AdminEvidenceItem,
   AdminStats,
   AgentConfiguration,
@@ -429,6 +432,14 @@ export const admin = {
       `/admin/ai/logs?limit=${limit}`
     ),
   aiConfig: () => api<AiConfig>("/admin/ai/config"),
+  aiEngine: () => api<AiEngineStatus>("/admin/ai/engine"),
+  aiEngineTest: () => api<AiEngineTestResult>("/admin/ai/engine/test", { method: "POST" }),
+  incidentAssessment: (id: number) =>
+    api<{ incident_id: number; code: string; assessment: IncidentAiAssessment | null }>(`/admin/incidents/${id}/ai-assessment`),
+  reanalyzeIncident: (id: number) =>
+    api<{ incident_id: number; code: string; assessment: IncidentAiAssessment | null }>(`/admin/incidents/${id}/ai-assessment`, {
+      method: "POST",
+    }),
   updateAiConfig: (b: Partial<Pick<AiConfig, "enabled" | "provider_preference" | "model" | "rate_limit_per_minute">>) =>
     api<AiConfig>("/admin/ai/config", { method: "PATCH", json: b }),
   settings: () => api<PlatformSettings>("/admin/settings"),

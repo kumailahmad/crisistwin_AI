@@ -1,4 +1,5 @@
 "use client";
+import { IncidentTypeLabel } from "@/components/incidents/IncidentTypeIcon";
 import Link from "next/link";
 import { useState } from "react";
 import {
@@ -34,7 +35,7 @@ import {
 import { useAuth } from "@/lib/auth/AuthContext";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { departmentPortal, type DepartmentPortalItem } from "@/lib/services";
-import { INCIDENT_TYPES, SEVERITY, type DepartmentResponseRecord, type WorkflowStatus } from "@/lib/types";
+import { SEVERITY, type DepartmentResponseRecord, type WorkflowStatus } from "@/lib/types";
 
 const STATUS_BADGE: Record<WorkflowStatus, "amber" | "cyan" | "green" | "red" | "neutral"> = {
   submitted: "neutral",
@@ -103,7 +104,6 @@ export default function DepartmentPortalPage() {
   const resolvedCount = items.filter((x) => x.assignment.status === "resolved").length;
   const escalatedCount = items.filter((x) => x.assignment.escalated && x.assignment.status !== "resolved").length;
 
-  const typeMeta = (v: string) => INCIDENT_TYPES.find((t) => t.value === v);
 
   return (
     <div className="space-y-5">
@@ -165,7 +165,6 @@ export default function DepartmentPortalPage() {
         <div className="grid gap-3 lg:grid-cols-2">
           {items.map((item) => {
             const { assignment: a, incident: inc } = item;
-            const tm = typeMeta(a.incident_type);
             return (
               <Card
                 key={a.id}
@@ -193,7 +192,7 @@ export default function DepartmentPortalPage() {
                 </div>
 
                 <p className="mt-2 font-medium text-white">
-                  {tm?.emoji} {tm?.label ?? a.incident_type.replace(/_/g, " ")}
+                  <IncidentTypeLabel type={a.incident_type} />
                 </p>
                 <p className="mt-1 line-clamp-2 text-sm text-slate-300">
                   {inc?.description ?? "Incident details unavailable."}

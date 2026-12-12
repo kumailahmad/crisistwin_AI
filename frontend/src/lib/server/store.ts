@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { encodeMediaBufferCached } from "../utils/perf";
 import { hashPassword } from "./auth";
+import { LEGACY_STORED_MODEL_DEFAULTS, parseModelOverride } from "./intelligence";
 import type { FusedAssessment, ImageAnalysis, LocationAssessment, TextAnalysis } from "./detection";
 import {
   fetchRemoteAppStateVersion,
@@ -387,6 +388,15 @@ function syncEnvAdmin(store: Store): void {
   });
 }
 
+/** Older versions stored retired provider model IDs as defaults; reset those to "server default". */
+function clearRetiredModelSettings(s: Store): void {
+  if (s.aiConfig?.model && LEGACY_STORED_MODEL_DEFAULTS.has(s.aiConfig.model)) s.aiConfig.model = "";
+  for (const key of ["classification_model", "vision_model"] as const) {
+    const value = s.agentConfig[key];
+    if (value && !parseModelOverride(value)) s.agentConfig[key] = "";
+  }
+}
+
 function ensureStoreExtensions(s: Store): void {
   if (!Array.isArray(s.departments)) s.departments = [];
   if (!Array.isArray(s.routingRules)) s.routingRules = [];
@@ -395,6 +405,7 @@ function ensureStoreExtensions(s: Store): void {
   if (!Array.isArray(s.notificationIntegrations)) s.notificationIntegrations = [];
   if (!Array.isArray(s.notificationLogs)) s.notificationLogs = [];
   if (!s.agentConfig) s.agentConfig = defaultAgentConfig();
+  clearRetiredModelSettings(s);
   if (!Array.isArray(s.escalationRules)) s.escalationRules = [];
   if (!Array.isArray(s.escalationLogs)) s.escalationLogs = [];
   if (!Array.isArray(s.agentExecutionLogs)) s.agentExecutionLogs = [];

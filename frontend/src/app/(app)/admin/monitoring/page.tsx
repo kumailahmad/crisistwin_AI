@@ -1,4 +1,5 @@
 "use client";
+import { IncidentTypeLabel } from "@/components/incidents/IncidentTypeIcon";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ExternalLink, MapPin, ShieldAlert } from "lucide-react";
@@ -146,7 +147,7 @@ export default function AdminMonitoringPage() {
                     <Badge tone={TONE[i.status]}>{STATUS_LABEL[i.status]}</Badge>
                   </div>
                   <p className="text-sm font-medium text-white">
-                    {INCIDENT_TYPES.find((t) => t.value === i.type)?.emoji} {INCIDENT_TYPES.find((t) => t.value === i.type)?.label} ·{" "}
+                    <IncidentTypeLabel type={i.type} /> ·{" "}
                     <span style={{ color: SEVERITY[i.severity].color }}>{SEVERITY[i.severity].label}</span>
                   </p>
                   <p className="line-clamp-2 text-slate-400">{i.description}</p>

@@ -729,3 +729,110 @@ export interface DepartmentAnalytics {
   by_department: { department_id: number; department_name: string; total: number; pending: number; resolved: number; escalated: number }[];
 }
 
+
+/* ---------- AI Intelligence Engine (admin views) ---------- */
+export type AiProviderId = "groq" | "gemini" | "openai_compatible";
+
+export interface AiEngineProviderStatus {
+  id: AiProviderId;
+  key_configured: boolean;
+  usable: boolean;
+  text_model: string | null;
+  vision_model: string | null;
+}
+
+export interface AiModelStats {
+  provider: AiProviderId;
+  model: string;
+  calls: number;
+  failures: number;
+  failure_rate: number;
+  p50_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  last_error: string | null;
+  last_call_at: string | null;
+}
+
+export interface AiCallRecord {
+  at: string;
+  purpose: string;
+  provider: AiProviderId;
+  model: string;
+  ok: boolean;
+  latencyMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  error: string | null;
+}
+
+export interface AiEngineStatus {
+  settings: {
+    enabled: boolean;
+    text_order: AiProviderId[];
+    vision_order: AiProviderId[];
+    timeout_ms: number;
+    vision_timeout_ms: number;
+    max_retries: number;
+    providers: AiEngineProviderStatus[];
+    text_targets: { provider: AiProviderId; model: string }[];
+    vision_targets: { provider: AiProviderId; model: string }[];
+  };
+  metrics: AiModelStats[];
+  recent_calls: AiCallRecord[];
+  note: string;
+}
+
+export interface AiEngineTestResult {
+  tested_at: string;
+  results: { provider: AiProviderId; model: string; ok: boolean; latency_ms: number | null; error: string | null }[];
+}
+
+export type EvidenceFactStatus = "confirmed" | "ai_inferred" | "unverified" | "conflicting";
+
+export interface IncidentAiAssessment {
+  fused: {
+    suggested_type: IncidentType;
+    suggested_category: string | null;
+    suggested_severity: IncidentSeverity;
+    type_source: "reporter" | "ai";
+    severity_source: "reporter" | "ai";
+    ai_confidence: number | null;
+    facts: { field: string; value: string; status: EvidenceFactStatus; source: string }[];
+    conflicts: string[];
+    possible_duplicates: { id: number; code: string; type: IncidentType; distance_km: number; hours_apart: number }[];
+    related_incidents: { id: number; code: string; type: IncidentType; distance_km: number; hours_apart: number }[];
+    crisis_images: number;
+    rejected_or_uncertain_images: number;
+  };
+  location: {
+    district_name: string | null;
+    district_method: "boundary_match" | "user_selected" | "none";
+    inside_balochistan: boolean;
+    accuracy_m: number | null;
+    coordinates_source: string;
+  };
+  text: {
+    summary: string;
+    urgency: string;
+    missing_information: string[];
+    assistance_needed: string[];
+    people_in_danger: { mentioned: boolean; estimated_count: number | null; details: string };
+    confidence: number;
+    model: string;
+  } | null;
+  images: {
+    relevance: string;
+    incident_category: string | null;
+    visible_hazards: string[];
+    detected_objects: string[];
+    severity_estimate: IncidentSeverity | null;
+    confidence: number;
+    description: string;
+    recommended_actions: string[];
+    model: string;
+  }[];
+  errors: string[];
+  analyzed_at: string;
+}
