@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { scriptedVisionEngine } from "./helpers/fakeEngine";
 import { assess } from "../demo/riskEngine";
 import {
   createAccessToken,
@@ -844,7 +845,7 @@ test("evidenceVerification handles all 9 required crisis/rejection/review/fallba
 
   const runCase = (
     incidentType: Incident["type"],
-    mockPayload: Record<string, unknown> | null,
+    modelOutput: Record<string, unknown> | null,
     throwErr = false
   ) =>
     verifyCrisisEvidenceImage({
@@ -852,110 +853,88 @@ test("evidenceVerification handles all 9 required crisis/rejection/review/fallba
       inspection: sanitized.inspection,
       sha256: sanitized.sha256,
       incidentType,
-      visionOverride: {
-        classify: async () => {
-          if (throwErr) throw new Error("Vision provider offline");
-          return {
-            rawText: JSON.stringify(mockPayload),
-            provider: "groq",
-            model: "meta-llama/llama-4-scout-17b-16e-instruct",
-          };
-        },
-      },
+      engine: scriptedVisionEngine(() => {
+        if (throwErr) throw new Error("Vision provider offline");
+        return JSON.stringify(modelOutput);
+      }),
     });
 
-  // 1. Flood photo -> accepted
-  const flood = await runCase("flood", {
-    classification: "VALID_CRISIS_EVIDENCE",
-    confidence: 0.92,
-    matches_category: true,
+  const crisis = (category: string, confidence: number, description: string) => ({
+    relevance: "crisis_evidence",
+    incident_category: category,
+    detected_objects: [],
+    visible_hazards: [],
+    severity_estimate: "high",
+    confidence,
     contains_person: false,
-    reason: "Submerged street and floodwater visible.",
+    people_appear_in_danger: false,
+    image_quality: "good",
+    description,
+    recommended_actions: [],
   });
+  const notCrisis = (relevance: string, confidence: number, description: string, contains_person = false) => ({
+    relevance,
+    incident_category: null,
+    detected_objects: [],
+    visible_hazards: [],
+    severity_estimate: null,
+    confidence,
+    contains_person,
+    people_appear_in_danger: false,
+    image_quality: relevance === "uncertain" ? "poor" : "good",
+    description,
+    recommended_actions: [],
+  });
+
+  // 1. Flood photo -> accepted
+  const flood = await runCase("flood", crisis("flood", 0.92, "Submerged street and floodwater visible."));
   assert.equal(flood.status, "verified");
   assert.ok(flood.evidence_token);
+  assert.equal(flood.ai_analysis?.incident_category, "flood");
+  assert.equal(flood.ai_analysis?.requires_human_verification, true);
+
+  // Model output without a confidence value is invalid: never accepted, never given a made-up score
+  const noConfidence = await runCase("flood", { ...crisis("flood", 0.9, "x"), confidence: undefined });
+  assert.equal(noConfidence.status, "pending_review");
+  assert.equal(noConfidence.confidence, 0);
+
+  // Crisis photo of a different hazard than reported goes to review, not auto-accept
+  const mismatch = await runCase("fire", crisis("flood", 0.93, "Flooded street."));
+  assert.equal(mismatch.status, "requires_admin_review");
 
   // 2. Fire photo -> accepted
-  const fire = await runCase("fire", {
-    classification: "VALID_CRISIS_EVIDENCE",
-    confidence: 0.95,
-    matches_category: true,
-    contains_person: false,
-    reason: "Active flames and thick smoke plume.",
-  });
+  const fire = await runCase("fire", crisis("urban_fire", 0.95, "Active flames and thick smoke plume."));
   assert.equal(fire.status, "verified");
 
   // 3. Damaged building -> accepted
-  const building = await runCase("earthquake", {
-    classification: "VALID_CRISIS_EVIDENCE",
-    confidence: 0.88,
-    matches_category: true,
-    contains_person: false,
-    reason: "Collapsed masonry wall and structural cracks.",
-  });
+  const building = await runCase("earthquake", crisis("building_collapse", 0.88, "Collapsed masonry wall and structural cracks."));
   assert.equal(building.status, "verified");
 
   // 4. Selfie -> rejected
-  const selfie = await runCase("flood", {
-    classification: "PERSONAL_SELFIE",
-    confidence: 0.96,
-    matches_category: false,
-    contains_person: true,
-    reason: "Close-up front-camera selfie indoors.",
-  });
+  const selfie = await runCase("flood", notCrisis("selfie", 0.96, "Close-up front-camera selfie indoors.", true));
   assert.equal(selfie.status, "rejected");
   assert.equal(selfie.user_message, USER_MSG_REJECT_SELFIE);
 
   // 5. Family portrait -> rejected
-  const portrait = await runCase("earthquake", {
-    classification: "PORTRAIT_OR_PERSONAL_PHOTO",
-    confidence: 0.9,
-    matches_category: false,
-    contains_person: true,
-    reason: "Posed family group photo.",
-  });
+  const portrait = await runCase("earthquake", notCrisis("personal_photo", 0.9, "Posed family group photo.", true));
   assert.equal(portrait.status, "rejected");
   assert.equal(portrait.user_message, USER_MSG_REJECT_SELFIE);
 
   // 6. Food photo -> rejected
-  const food = await runCase("fire", {
-    classification: "UNRELATED_IMAGE",
-    confidence: 0.94,
-    matches_category: false,
-    contains_person: false,
-    reason: "Plate of food on a table.",
-  });
+  const food = await runCase("fire", notCrisis("unrelated", 0.94, "Plate of food on a table."));
   assert.equal(food.status, "rejected");
   assert.equal(food.user_message, USER_MSG_REJECT_UNRELATED);
 
   // 7. Random landscape -> rejected unless crisis visible
-  const scenic = await runCase("landslide", {
-    classification: "UNRELATED_IMAGE",
-    confidence: 0.89,
-    matches_category: false,
-    contains_person: false,
-    reason: "Calm sunny green valley with no damage.",
-  });
+  const scenic = await runCase("landslide", notCrisis("unrelated", 0.89, "Calm sunny green valley with no damage."));
   assert.equal(scenic.status, "rejected");
   assert.equal(scenic.user_message, USER_MSG_REJECT_UNRELATED);
 
-  const crisisLandscape = await runCase("landslide", {
-    classification: "VALID_CRISIS_EVIDENCE",
-    confidence: 0.86,
-    matches_category: true,
-    contains_person: false,
-    reason: "Slope failure blocking mountain road.",
-  });
+  const crisisLandscape = await runCase("landslide", crisis("landslide", 0.86, "Slope failure blocking mountain road."));
   assert.equal(crisisLandscape.status, "verified");
 
   // 8. Unclear photo -> manual review
-  const unclear = await runCase("road_accident", {
-    classification: "UNCLEAR_OR_UNVERIFIABLE",
-    confidence: 0.42,
-    matches_category: false,
-    contains_person: false,
-    reason: "Dark blurry frame cannot confirm accident.",
-  });
+  const unclear = await runCase("road_accident", notCrisis("uncertain", 0.42, "Dark blurry frame cannot confirm accident."));
   assert.equal(unclear.status, "requires_admin_review");
   assert.equal(unclear.user_message, USER_MSG_UNCLEAR);
 

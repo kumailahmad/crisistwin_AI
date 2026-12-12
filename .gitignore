@@ -1,0 +1,14 @@
+node_modules/
+frontend/.next/
+frontend/.next-dev/
+frontend/tsconfig.tsbuildinfo
+.gradle/
+build/
+app/build/
+local.properties
+*.keystore
+*.jks
+.env
+.env.local
+backend/.env
+eval/results/

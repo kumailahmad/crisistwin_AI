@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import type { NextRequest } from "next/server";
+import { requireSecretKey } from "./secrets";
 
-const SECRET = () => process.env.SECRET_KEY || "dev-only-change-me";
+const SECRET = () => requireSecretKey();
 const TOKEN_MINUTES = () => Number(process.env.ACCESS_TOKEN_MINUTES || "60");
 export const SESSION_COOKIE = "ct_session";
 export const LOGGED_IN_HINT_COOKIE = "ct_logged_in";

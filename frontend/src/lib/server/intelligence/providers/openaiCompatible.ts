@@ -1,0 +1,98 @@
+import { InvalidModelOutputError, ProviderHttpError } from "../errors";
+import { postJson, readSseData } from "../http";
+import type {
+  AiMessage,
+  GenerateRequest,
+  ProviderAdapter,
+  ProviderCallOptions,
+  ProviderId,
+  TokenUsage,
+} from "../types";
+
+/**
+ * Adapter for OpenAI-compatible chat completion APIs. Groq uses this, and so can any other
+ * provider exposing `/chat/completions` (configured as `openai_compatible`).
+ */
+export class OpenAiCompatibleAdapter implements ProviderAdapter {
+  constructor(
+    readonly id: ProviderId,
+    private readonly baseUrl: string,
+    private readonly apiKey: string,
+    private readonly fetchImpl?: typeof fetch
+  ) {}
+
+  private buildBody(req: GenerateRequest, model: string, stream: boolean) {
+    const messages: Record<string, unknown>[] = [];
+    if (req.system) messages.push({ role: "system", content: req.system });
+    for (const m of req.messages) messages.push(toChatMessage(m));
+    return {
+      model,
+      messages,
+      temperature: req.temperature ?? 0.2,
+      max_tokens: req.maxOutputTokens ?? 800,
+      ...(req.json ? { response_format: { type: "json_object" } } : {}),
+      ...(stream ? { stream: true } : {}),
+    };
+  }
+
+  private post(req: GenerateRequest, opts: ProviderCallOptions, stream: boolean) {
+    return postJson({
+      url: `${this.baseUrl.replace(/\/$/, "")}/chat/completions`,
+      headers: { Authorization: `Bearer ${this.apiKey}` },
+      body: this.buildBody(req, opts.model, stream),
+      timeoutMs: opts.timeoutMs,
+      maxRetries: opts.maxRetries,
+      signal: opts.signal,
+      fetchImpl: this.fetchImpl,
+    });
+  }
+
+  async generate(req: GenerateRequest, opts: ProviderCallOptions) {
+    const res = await this.post(req, opts, false);
+    const data = (await res.json()) as {
+      model?: string;
+      choices?: { message?: { content?: string | null }; finish_reason?: string }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    const text = data.choices?.[0]?.message?.content?.trim() ?? "";
+    if (!text) {
+      const reason = data.choices?.[0]?.finish_reason;
+      throw new InvalidModelOutputError(`Empty response${reason ? ` (finish_reason=${reason})` : ""}`);
+    }
+    const usage: TokenUsage = {
+      inputTokens: data.usage?.prompt_tokens ?? null,
+      outputTokens: data.usage?.completion_tokens ?? null,
+    };
+    return { text, provider: this.id, model: opts.model, usage };
+  }
+
+  async stream(req: GenerateRequest, opts: ProviderCallOptions) {
+    const res = await this.post(req, opts, true);
+    if (!res.body) throw new ProviderHttpError("Streaming body missing", res.status, true);
+    const body = res.body;
+    async function* deltas() {
+      for await (const payload of readSseData(body)) {
+        try {
+          const j = JSON.parse(payload) as { choices?: { delta?: { content?: string } }[] };
+          const delta = j.choices?.[0]?.delta?.content;
+          if (delta) yield delta;
+        } catch {
+          /* ignore keep-alive or malformed chunks */
+        }
+      }
+    }
+    return { stream: deltas(), model: opts.model };
+  }
+}
+
+function toChatMessage(m: AiMessage): Record<string, unknown> {
+  if (typeof m.content === "string") return { role: m.role, content: m.content };
+  return {
+    role: m.role,
+    content: m.content.map((part) =>
+      part.type === "text"
+        ? { type: "text", text: part.text }
+        : { type: "image_url", image_url: { url: `data:${part.mimeType};base64,${part.base64}` } }
+    ),
+  };
+}

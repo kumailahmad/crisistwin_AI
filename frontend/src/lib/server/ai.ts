@@ -1,4 +1,16 @@
+/**
+ * AI assistant service. Provider selection, fallback, retries and metrics live in the
+ * Intelligence Engine (`./intelligence`); this module holds the assistant's prompt policy and
+ * maps the admin `AiConfig` onto engine overrides.
+ */
 import type { AiConfig, AssistantLanguage } from "@/lib/types";
+import {
+  AiProvidersFailedError,
+  AiUnavailableError,
+  getIntelligenceEngine,
+  type EngineOverrides,
+  type ProviderId,
+} from "./intelligence";
 
 const SYSTEM_PROMPT =
   "You are CRISISTWIN AI SAFETY ASSISTANT for CrisisTwin AI — Balochistan Intelligent Disaster Management, Digital Twin & Emergency Response System. " +
@@ -10,18 +22,43 @@ const SYSTEM_PROMPT =
   "mention each number's confidence and advise verifying before relying on it. Never invent phone numbers, disasters, locations, official warnings, or verification status. " +
   "Simulation outputs are hypothetical indicators, not verified predictions. Keep answers concise and structured with short steps. For immediate life-threatening emergencies, direct the person immediately to call local authorities and Police 15.";
 
+/** Kept for existing callers: no provider configured or AI disabled. */
 export class AIUnavailable extends Error {}
+/** Kept for existing callers: providers were tried and all failed. */
 export class AIFailure extends Error {}
 
+/**
+ * Model names that older versions of this app stored automatically as defaults. Providers have
+ * since retired them, so a stored value equal to one of these is treated as "use the server
+ * configuration" rather than sent to the provider.
+ */
+const LEGACY_STORED_DEFAULTS = new Set(["llama-3.3-70b-versatile", "gemini-2.0-flash", "llama-3.1-8b-instant"]);
+
+/**
+ * Translate the stored admin AI settings into engine overrides. A specific provider preference
+ * pins the provider; a model name is applied to the provider it belongs to.
+ */
+export function overridesFromAiConfig(cfg?: AiConfig): EngineOverrides | undefined {
+  if (!cfg) return undefined;
+  const overrides: EngineOverrides = { enabled: cfg.enabled };
+  if (cfg.provider_preference === "groq" || cfg.provider_preference === "gemini") {
+    overrides.textOrder = [cfg.provider_preference];
+  }
+  const model = cfg.model?.trim();
+  if (model && !LEGACY_STORED_DEFAULTS.has(model)) {
+    const owner: ProviderId =
+      cfg.provider_preference === "gemini" || (cfg.provider_preference === "auto" && model.startsWith("gemini"))
+        ? "gemini"
+        : "groq";
+    overrides.textModels = { [owner]: model };
+  }
+  return overrides;
+}
+
+/** First provider that would serve a text request, or null if none is usable. */
 export function resolveProvider(cfg?: AiConfig): "groq" | "gemini" | null {
-  if (cfg && !cfg.enabled) return null;
-  const pref = cfg?.provider_preference ?? (process.env.AI_PROVIDER || "auto").toLowerCase();
-  const groq = process.env.GROQ_API_KEY?.trim();
-  const gemini = process.env.GEMINI_API_KEY?.trim();
-  if (pref === "groq") return groq ? "groq" : null;
-  if (pref === "gemini") return gemini ? "gemini" : null;
-  if (groq) return "groq";
-  return gemini ? "gemini" : null;
+  const first = getIntelligenceEngine().targets("text", overridesFromAiConfig(cfg))[0];
+  return first && (first.provider === "groq" || first.provider === "gemini") ? first.provider : null;
 }
 
 export function activeProvider(): "groq" | "gemini" | null {
@@ -41,198 +78,36 @@ export function boundAiPrompt(prompt: string, maxChars = MAX_AI_PROMPT_CHARS): s
   return prompt.slice(0, maxChars);
 }
 
-async function extractSafeError(res: Response): Promise<string> {
-  try {
-    const text = (await res.text()).slice(0, 300);
-    try {
-      const parsed = JSON.parse(text) as { error?: { message?: string }; message?: string };
-      const msg = parsed?.error?.message || parsed?.message;
-      if (typeof msg === "string" && msg.trim()) {
-        return msg.trim().slice(0, 160);
-      }
-    } catch {
-      /* not JSON */
-    }
-    return text.replace(/[\r\n]+/g, " ").trim().slice(0, 140);
-  } catch {
-    return "";
-  }
-}
-
-async function postWithRetry(url: string, init: RequestInit, timeoutMs = 25_000): Promise<Response> {
-  for (const attempt of [0, 1]) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      const res = await fetch(url, { ...init, signal: ctl.signal });
-      if ([429, 500, 502, 503].includes(res.status) && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 900));
-        continue;
-      }
-      if (!res.ok) {
-        const detail = await extractSafeError(res);
-        throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
-      }
-      return res;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  throw new Error("Unreachable");
-}
-
-function resolveModel(provider: "groq" | "gemini", configured?: string): string {
-  const c = configured?.trim();
-  if (provider === "groq") {
-    const validConfigured = c && !c.startsWith("gemini-") ? c : undefined;
-    return validConfigured || process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
-  }
-  const validConfigured = c && c.startsWith("gemini-") ? c : undefined;
-  return validConfigured || process.env.GEMINI_MODEL || "gemini-2.5-flash";
-}
-
-async function callGroq(prompt: string, model: string): Promise<{ reply: string; provider: string; model: string }> {
-  const sendReq = (targetModel: string) =>
-    postWithRetry("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: targetModel,
-        temperature: 0.2,
-        max_tokens: 750,
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: prompt },
-        ],
-      }),
-    });
-
-  let usedModel = model;
-  let res: Response;
-  try {
-    res = await sendReq(model);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "llama-3.3-70b-versatile") {
-      usedModel = "llama-3.3-70b-versatile";
-      res = await sendReq(usedModel);
-    } else {
-      throw err;
-    }
-  }
-  const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  const text = json.choices?.[0]?.message?.content ?? "";
-  if (!text.trim()) throw new AIFailure("AI provider returned an empty answer");
-  return { reply: text, provider: "groq", model: usedModel };
-}
-
-async function callGemini(prompt: string, model: string): Promise<{ reply: string; provider: string; model: string }> {
-  const sendReq = (targetModel: string) =>
-    postWithRetry(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": process.env.GEMINI_API_KEY || "",
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          generationConfig: { temperature: 0.2, maxOutputTokens: 750 },
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-        }),
-      }
+function translateError(err: unknown, cfg?: AiConfig): Error {
+  if (err instanceof AiUnavailableError) {
+    return new AIUnavailable(
+      cfg && !cfg.enabled
+        ? "AI assistant has been temporarily disabled by an administrator"
+        : "AI assistant is not configured on this server"
     );
-
-  let usedModel = model;
-  let res: Response;
-  try {
-    res = await sendReq(model);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "gemini-2.0-flash") {
-      usedModel = "gemini-2.0-flash";
-      res = await sendReq(usedModel);
-    } else {
-      throw err;
-    }
   }
-  const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  if (!text.trim()) throw new AIFailure("AI provider returned an empty answer");
-  return { reply: text, provider: "gemini", model: usedModel };
+  if (err instanceof AiProvidersFailedError) return new AIFailure(err.message);
+  return new AIFailure(err instanceof Error ? err.message : "AI provider request failed");
 }
 
 export async function callAi(
   rawPrompt: string,
   opts: { language?: AssistantLanguage; config?: AiConfig } = {}
 ): Promise<{ reply: string; provider: string; model: string }> {
-  const provider = resolveProvider(opts.config);
-  if (!provider) {
-    throw new AIUnavailable(
-      opts.config && !opts.config.enabled
-        ? "AI assistant has been temporarily disabled by an administrator"
-        : "AI assistant is not configured on this server"
+  try {
+    const out = await getIntelligenceEngine().generate(
+      {
+        purpose: "assistant",
+        system: SYSTEM_PROMPT,
+        messages: [{ role: "user", content: boundAiPrompt(rawPrompt) }],
+        temperature: 0.2,
+        maxOutputTokens: 750,
+      },
+      { overrides: overridesFromAiConfig(opts.config) }
     );
-  }
-
-  const prompt = boundAiPrompt(rawPrompt);
-  const pref = opts.config?.provider_preference ?? (process.env.AI_PROVIDER || "auto").toLowerCase();
-  const configuredModel = opts.config?.model?.trim();
-  try {
-    if (provider === "groq") {
-      try {
-        return await callGroq(prompt, resolveModel("groq", configuredModel));
-      } catch (groqErr) {
-        if (pref === "auto" && process.env.GEMINI_API_KEY?.trim()) {
-          return await callGemini(prompt, resolveModel("gemini", configuredModel));
-        }
-        throw groqErr;
-      }
-    }
-    return await callGemini(prompt, resolveModel("gemini", configuredModel));
+    return { reply: out.text, provider: out.provider, model: out.model };
   } catch (err) {
-    if (err instanceof AIUnavailable || err instanceof AIFailure) throw err;
-    throw new AIFailure(err instanceof Error ? err.message : "AI provider request failed");
-  }
-}
-
-async function* parseSseStream(
-  body: ReadableStream<Uint8Array>,
-  extractDelta: (jsonStr: string) => string
-): AsyncGenerator<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        const delta = extractDelta(payload);
-        if (delta) yield delta;
-      }
-    }
-    const tail = buffer.trim();
-    if (tail.startsWith("data:")) {
-      const payload = tail.slice(5).trim();
-      if (payload && payload !== "[DONE]") {
-        const delta = extractDelta(payload);
-        if (delta) yield delta;
-      }
-    }
-  } finally {
-    reader.releaseLock();
+    throw translateError(err, opts.config);
   }
 }
 
@@ -240,120 +115,18 @@ export async function streamAi(
   rawPrompt: string,
   opts: { language?: AssistantLanguage; config?: AiConfig } = {}
 ): Promise<{ stream: AsyncIterable<string>; provider: string; model: string }> {
-  const provider = resolveProvider(opts.config);
-  if (!provider) {
-    throw new AIUnavailable(
-      opts.config && !opts.config.enabled
-        ? "AI assistant has been temporarily disabled by an administrator"
-        : "AI assistant is not configured on this server"
-    );
-  }
-
-  const prompt = boundAiPrompt(rawPrompt);
-  const pref = opts.config?.provider_preference ?? (process.env.AI_PROVIDER || "auto").toLowerCase();
-  const configuredModel = opts.config?.model?.trim();
-
-  const startGeminiStream = async () => {
-    const model = resolveModel("gemini", configuredModel);
-    const sendStream = (targetModel: string) =>
-      postWithRetry(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:streamGenerateContent?alt=sse`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": process.env.GEMINI_API_KEY || "",
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            generationConfig: { temperature: 0.2, maxOutputTokens: 750 },
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-          }),
-        }
-      );
-
-    let usedModel = model;
-    let res: Response;
-    try {
-      res = await sendStream(model);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "gemini-2.0-flash") {
-        usedModel = "gemini-2.0-flash";
-        res = await sendStream(usedModel);
-      } else {
-        throw err;
-      }
-    }
-    if (!res.body) throw new AIFailure("Streaming body missing");
-    const stream = parseSseStream(res.body, (payload) => {
-      try {
-        const j = JSON.parse(payload) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-        return j.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-      } catch {
-        return "";
-      }
-    });
-    return { stream, provider: "gemini", model: usedModel };
-  };
-
   try {
-    if (provider === "groq") {
-      try {
-        const model = resolveModel("groq", configuredModel);
-        const sendStream = (targetModel: string) =>
-          postWithRetry("https://api.groq.com/openai/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-            },
-            body: JSON.stringify({
-              model: targetModel,
-              temperature: 0.2,
-              max_tokens: 750,
-              stream: true,
-              messages: [
-                { role: "system", content: SYSTEM_PROMPT },
-                { role: "user", content: prompt },
-              ],
-            }),
-          });
-
-        let usedModel = model;
-        let res: Response;
-        try {
-          res = await sendStream(model);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "";
-          if ((msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) && model !== "llama-3.3-70b-versatile") {
-            usedModel = "llama-3.3-70b-versatile";
-            res = await sendStream(usedModel);
-          } else {
-            throw err;
-          }
-        }
-        if (!res.body) throw new AIFailure("Streaming body missing");
-        const stream = parseSseStream(res.body, (payload) => {
-          try {
-            const j = JSON.parse(payload) as { choices?: { delta?: { content?: string } }[] };
-            return j.choices?.[0]?.delta?.content ?? "";
-          } catch {
-            return "";
-          }
-        });
-        return { stream, provider: "groq", model: usedModel };
-      } catch (groqErr) {
-        if (pref === "auto" && process.env.GEMINI_API_KEY?.trim()) {
-          return await startGeminiStream();
-        }
-        throw groqErr;
-      }
-    }
-
-    return await startGeminiStream();
+    return await getIntelligenceEngine().stream(
+      {
+        purpose: "assistant",
+        system: SYSTEM_PROMPT,
+        messages: [{ role: "user", content: boundAiPrompt(rawPrompt) }],
+        temperature: 0.2,
+        maxOutputTokens: 750,
+      },
+      { overrides: overridesFromAiConfig(opts.config) }
+    );
   } catch (err) {
-    if (err instanceof AIUnavailable || err instanceof AIFailure) throw err;
-    throw new AIFailure(err instanceof Error ? err.message : "AI streaming request failed");
+    throw translateError(err, opts.config);
   }
 }

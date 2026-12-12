@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { encodeMediaBufferCached } from "../utils/perf";
 import { hashPassword } from "./auth";
+import type { FusedAssessment, ImageAnalysis, LocationAssessment, TextAnalysis } from "./detection";
 import {
   fetchRemoteAppStateVersion,
   getDbStatus,
@@ -44,6 +45,15 @@ import type {
   Simulation,
   WorkflowStatus,
 } from "@/lib/types";
+
+export interface StoredAiAssessment {
+  fused: FusedAssessment;
+  location: LocationAssessment;
+  text: TextAnalysis | null;
+  images: ImageAnalysis[];
+  errors: string[];
+  analyzed_at: string;
+}
 
 export interface StoredUser {
   id: number;
@@ -125,6 +135,8 @@ export interface StoredIncident extends Incident {
   ai_image_summary?: string | null;
   ai_reasoning?: string | null;
   ai_processed_at?: string | null;
+  /** Full multi-evidence AI assessment (admin-only; never sent to citizens or public endpoints). */
+  ai_assessment?: StoredAiAssessment | null;
   assigned_department_id?: number | null;
   assigned_department_name?: string | null;
   escalated?: boolean;
@@ -237,8 +249,9 @@ export function defaultAgentConfig(): AgentConfiguration {
     auto_assign: true,
     require_human_verification: false,
     analyze_images_with_vision: true,
-    classification_model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
-    vision_model: process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
+    // Empty = use the server's AI engine configuration. Overrides use the form `provider:model`.
+    classification_model: "",
+    vision_model: "",
     confidence_threshold: 0.55,
     max_notification_retries: 2,
     notify_admin_on_unassigned: true,
@@ -254,10 +267,8 @@ export function defaultAiConfig(): AiConfig {
   const pref: AiConfig["provider_preference"] = prefRaw === "groq" || prefRaw === "gemini" ? prefRaw : "auto";
   const active: AiConfig["provider_active"] =
     pref === "groq" ? (groq ? "groq" : null) : pref === "gemini" ? (gemini ? "gemini" : null) : groq ? "groq" : gemini ? "gemini" : null;
-  const model =
-    active === "gemini"
-      ? process.env.GEMINI_MODEL || "gemini-2.0-flash"
-      : process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+  // Empty = the engine's configured text model for the active provider (see intelligence/config.ts).
+  const model = "";
   return {
     enabled: true,
     provider_active: active,

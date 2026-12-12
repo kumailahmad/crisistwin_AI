@@ -1,6 +1,18 @@
 import crypto from "crypto";
+import { overridesFromAiConfig } from "./ai";
 import { decryptSecret, maskSecretHint } from "./cryptoSecrets";
+import {
+  analyzeImage,
+  analyzeReportText,
+  assessLocation,
+  fuseEvidence,
+  type FusedAssessment,
+  type ImageAnalysis,
+  type LocationAssessment,
+  type TextAnalysis,
+} from "./detection";
 import { pointInGeometry } from "./geo";
+import { getIntelligenceEngine, parseModelOverride, type EngineOverrides, type IntelligenceEngine } from "./intelligence";
 import { invalidateCache } from "./responseCache";
 import { evaluateRoutingRules, findEscalationCandidates } from "./routingEngine";
 import {
@@ -23,23 +35,6 @@ import type {
   NotificationLog,
 } from "@/lib/types";
 
-const ALLOWED_TYPES = new Set<IncidentType>([
-  "flood",
-  "flash_flood",
-  "heavy_rain",
-  "earthquake",
-  "landslide",
-  "building_collapse",
-  "road_accident",
-  "drought",
-  "fire",
-  "road_blocked",
-  "infrastructure_damage",
-  "medical",
-  "missing_person",
-  "other",
-]);
-const ALLOWED_SEVERITIES = new Set<IncidentSeverity>(["low", "medium", "high", "critical"]);
 
 export function integrationToPublic(i: StoredNotificationIntegration): NotificationIntegration {
   const { encrypted_api_key, encrypted_auth_token, ...rest } = i;
@@ -58,169 +53,129 @@ function appBaseUrl(): string {
   return "";
 }
 
-function parseJsonSafe<T>(text: string): T | null {
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(text.slice(start, end + 1)) as T;
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
-async function groqFetchWithRetry(bodyObj: Record<string, unknown>, groqKey: string, timeoutMs = 20_000): Promise<Response> {
-  const payloadStr = JSON.stringify(bodyObj);
-  for (const attempt of [0, 1]) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${groqKey}`,
-        },
-        body: payloadStr,
-        signal: ctl.signal,
-      });
-      if ([429, 500, 502, 503].includes(res.status) && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1000));
-        continue;
-      }
-      if (!res.ok) throw new Error(`Groq returned HTTP ${res.status}`);
-      return res;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  throw new Error("Groq request exhausted retries");
-}
-
 const MAX_VISION_BYTES = 1_500_000;
+const MAX_IMAGES_PER_INCIDENT = 2;
+const VISION_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 
-async function analyzePhotosWithGroqVision(
-  inc: StoredIncident,
-  visionModel: string,
-  groqKey: string
-): Promise<{ summary: string; model: string }> {
-  const images = inc.media_blobs
-    .filter(
-      (b) =>
-        b.data.length > 0 &&
-        b.data.length <= MAX_VISION_BYTES &&
-        b.verification_status !== "rejected" &&
-        b.verification_status !== "admin_rejected"
-    )
-    .slice(0, 2);
-  if (images.length === 0) return { summary: "", model: visionModel };
-
-  const content: Record<string, unknown>[] = [
-    {
-      type: "text",
-      text:
-        "Inspect these emergency incident photos from Balochistan. Summarize visible hazards, structural/road/flood/fire damage, and immediate safety risks in 2 concise factual sentences. Do not invent unverified details.",
-    },
-  ];
-  for (const blob of images) {
-    content.push({
-      type: "image_url",
-      image_url: {
-        url: `data:${blob.content_type};base64,${blob.data.toString("base64")}`,
-      },
-    });
-  }
-
-  const res = await groqFetchWithRetry(
-    {
-      model: visionModel,
-      temperature: 0.1,
-      max_tokens: 220,
-      messages: [{ role: "user", content }],
-    },
-    groqKey,
-    22_000
-  );
-  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  return {
-    summary: (data.choices?.[0]?.message?.content ?? "").trim().slice(0, 500),
-    model: visionModel,
-  };
+export interface IncidentEvidenceAnalysis {
+  images: ImageAnalysis[];
+  text: TextAnalysis | null;
+  location: LocationAssessment;
+  fused: FusedAssessment;
+  errors: string[];
+  providers: string[];
+  models: string[];
 }
 
-async function classifyIncidentWithGroq(
+/**
+ * Run image analysis, text analysis, location validation and evidence fusion for one incident.
+ * Each AI step is independent: a failure in one is recorded and the others still run. Nothing
+ * here assigns a department; that stays with the deterministic routing rules.
+ */
+export async function analyzeIncidentEvidence(
+  store: Store,
   inc: StoredIncident,
-  districtName: string | null,
-  imageSummary: string,
-  model: string,
-  groqKey: string
-): Promise<{
-  recommended_category: IncidentType;
-  recommended_severity: IncidentSeverity;
-  confidence: number;
-  reasoning: string;
-}> {
-  const prompt = [
-    `Reported category: ${inc.type}`,
-    `Reported severity: ${inc.severity}`,
-    `District: ${districtName || "Unknown"}`,
-    `People affected: ${inc.people_affected ?? "Not specified"}`,
-    `Description: ${inc.description.slice(0, 1200)}`,
-    imageSummary ? `Visual photo analysis: ${imageSummary}` : "Visual photo analysis: None",
-    `Allowed categories: ${Array.from(ALLOWED_TYPES).join(", ")}`,
-    `Allowed severities: low, medium, high, critical`,
-    `Respond ONLY with valid JSON: {"recommended_category":"...","recommended_severity":"...","confidence":0.0,"reasoning":"1 short factual sentence"}. Never invent department names or contacts.`,
-  ].join("\n");
+  opts: { analyzeImages: boolean; confidenceThreshold: number; visionModel?: string; textModel?: string },
+  engine: IntelligenceEngine = getIntelligenceEngine()
+): Promise<IncidentEvidenceAnalysis> {
+  const errors: string[] = [];
+  const baseOverrides = overridesFromAiConfig(store.aiConfig) ?? {};
+  const vision = parseModelOverride(opts.visionModel);
+  const text = parseModelOverride(opts.textModel);
+  const overrides: EngineOverrides = {
+    ...baseOverrides,
+    ...(vision ? { visionModels: { [vision.provider]: vision.model } } : {}),
+    ...(text ? { textModels: { ...baseOverrides.textModels, [text.provider]: text.model } } : {}),
+  };
 
-  const res = await groqFetchWithRetry(
+  const images: ImageAnalysis[] = [];
+  if (opts.analyzeImages) {
+    const blobs = inc.media_blobs
+      .filter(
+        (b) =>
+          b.data.length > 0 &&
+          b.data.length <= MAX_VISION_BYTES &&
+          VISION_MIME.has(b.content_type) &&
+          b.verification_status !== "rejected" &&
+          b.verification_status !== "admin_rejected"
+      )
+      .slice(0, MAX_IMAGES_PER_INCIDENT);
+    for (const blob of blobs) {
+      try {
+        images.push(
+          await analyzeImage(
+            {
+              base64: blob.data.toString("base64"),
+              mimeType: blob.content_type as "image/jpeg" | "image/png" | "image/webp",
+              reportedType: inc.type,
+              reporterDescription: inc.description,
+            },
+            { engine, overrides }
+          )
+        );
+      } catch (err) {
+        errors.push(`image ${blob.id}: ${redactDbError(err)}`);
+      }
+    }
+  }
+
+  let textAnalysis: TextAnalysis | null = null;
+  if (inc.description.trim().length >= 3) {
+    try {
+      textAnalysis = await analyzeReportText({ description: inc.description, reportedType: inc.type }, { engine, overrides });
+    } catch (err) {
+      errors.push(`text: ${redactDbError(err)}`);
+    }
+  }
+
+  const districts = store.districts.map((d) => ({
+    id: d.id,
+    name: d.name,
+    geometry: store.boundaries.get(d.id)?.geometry ?? null,
+  }));
+  const candidates = store.incidents
+    .filter((other) => other.id !== inc.id && other.status !== "rejected")
+    .map((other) => ({
+      id: other.id,
+      code: other.code,
+      type: other.type,
+      status: other.status,
+      latitude: other.latitude,
+      longitude: other.longitude,
+      created_at: other.created_at,
+    }));
+  const location = assessLocation(
     {
-      model,
-      temperature: 0.1,
-      max_tokens: 220,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are an emergency triage classifier for Balochistan Disaster Management. Output only strict JSON classifying the incident category and severity based strictly on the provided report and image analysis.",
-        },
-        { role: "user", content: prompt },
-      ],
+      latitude: inc.latitude,
+      longitude: inc.longitude,
+      accuracyM: inc.accuracy_m ?? null,
+      source: inc.location_source ?? null,
+      textLocationReferences: textAnalysis?.location_references.map((r) => r.text) ?? [],
     },
-    groqKey,
-    20_000
+    districts,
+    candidates,
+    { reportTime: new Date(inc.created_at) }
   );
-  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  const rawText = data.choices?.[0]?.message?.content ?? "";
-  const parsed = parseJsonSafe<{
-    recommended_category?: string;
-    recommended_severity?: string;
-    confidence?: number;
-    reasoning?: string;
-  }>(rawText);
-  if (!parsed) throw new Error("Groq classification returned invalid JSON");
 
-  const cat = ALLOWED_TYPES.has(parsed.recommended_category as IncidentType)
-    ? (parsed.recommended_category as IncidentType)
-    : inc.type;
-  const sev = ALLOWED_SEVERITIES.has(parsed.recommended_severity as IncidentSeverity)
-    ? (parsed.recommended_severity as IncidentSeverity)
-    : inc.severity;
-  const conf =
-    typeof parsed.confidence === "number" && Number.isFinite(parsed.confidence)
-      ? Math.min(1, Math.max(0, Math.round(parsed.confidence * 100) / 100))
-      : 0.7;
+  const fused = fuseEvidence({
+    reportedType: inc.type,
+    reportedSeverity: inc.severity,
+    adminVerified: inc.status === "verified" || inc.status === "resolved",
+    text: textAnalysis,
+    images,
+    location,
+    confidenceThreshold: opts.confidenceThreshold,
+  });
+
+  const used = [...images, ...(textAnalysis ? [textAnalysis] : [])];
   return {
-    recommended_category: cat,
-    recommended_severity: sev,
-    confidence: conf,
-    reasoning: (parsed.reasoning ?? "Classified via Groq").trim().slice(0, 320),
+    images,
+    text: textAnalysis,
+    location,
+    fused,
+    errors,
+    providers: Array.from(new Set(used.map((u) => u.provider))),
+    models: Array.from(new Set(used.map((u) => u.model))),
   };
 }
 
@@ -750,37 +705,43 @@ export async function runIncidentIntelligencePipeline(
   let confidence: number | null = null;
   let reasoning: string | null = null;
   let aiFailedError: string | null = null;
-  const groqKey = process.env.GROQ_API_KEY?.trim();
+  let usedProvider: string | null = null;
+  let usedModel: string | null = null;
 
-  if (groqKey) {
-    try {
-      if (cfg.analyze_images_with_vision && inc.media_blobs.length > 0) {
-        try {
-          const vis = await analyzePhotosWithGroqVision(inc, cfg.vision_model, groqKey);
-          imageSummary = vis.summary;
-        } catch (vErr) {
-          imageSummary = `Vision inspection unavailable (${redactDbError(vErr)})`;
-        }
-      }
-      const cls = await classifyIncidentWithGroq(
-        inc,
-        inc.district_name,
-        imageSummary,
-        cfg.classification_model,
-        groqKey
-      );
-      recommendedCategory = cls.recommended_category;
-      recommendedSeverity = cls.recommended_severity;
-      confidence = cls.confidence;
-      reasoning = cls.reasoning;
+  const engine = getIntelligenceEngine();
+  if (!engine.isAvailable("text", overridesFromAiConfig(store.aiConfig))) {
+    aiFailedError = "No AI provider is configured; placed in human review queue.";
+    inc.ai_analysis_status = "failed";
+  } else {
+    const analysis = await analyzeIncidentEvidence(store, inc, {
+      analyzeImages: cfg.analyze_images_with_vision,
+      confidenceThreshold: cfg.confidence_threshold,
+      visionModel: cfg.vision_model,
+      textModel: cfg.classification_model,
+    });
+    const { fused } = analysis;
+    usedProvider = analysis.providers.join(",") || null;
+    usedModel = analysis.models.join(",") || null;
+    imageSummary = analysis.images.map((img) => img.description).filter(Boolean).join(" ").slice(0, 500);
+    if (analysis.text || analysis.images.length) {
+      recommendedCategory = fused.suggested_type;
+      recommendedSeverity = fused.suggested_severity;
+      // Confidence comes only from a model; when no model produced one it stays null.
+      confidence = fused.ai_confidence;
+      reasoning = [analysis.text?.summary, ...fused.conflicts].filter(Boolean).join(" ").slice(0, 600) || null;
       inc.ai_analysis_status = "completed";
-    } catch (err) {
-      aiFailedError = redactDbError(err);
+    } else {
       inc.ai_analysis_status = "failed";
     }
-  } else {
-    aiFailedError = "GROQ_API_KEY is not configured; placed in human review queue.";
-    inc.ai_analysis_status = "failed";
+    if (analysis.errors.length) aiFailedError = analysis.errors.join("; ").slice(0, 500);
+    inc.ai_assessment = {
+      fused,
+      location: analysis.location,
+      text: analysis.text,
+      images: analysis.images,
+      errors: analysis.errors,
+      analyzed_at: new Date().toISOString(),
+    };
   }
 
   inc.ai_recommended_category = recommendedCategory;
@@ -807,8 +768,8 @@ export async function runIncidentIntelligencePipeline(
       incident_code: inc.code,
       idempotency_key: idempotencyKey,
       status: inc.ai_analysis_status === "failed" ? "failed" : "completed",
-      provider: groqKey ? "groq" : null,
-      model: cfg.classification_model,
+      provider: usedProvider,
+      model: usedModel,
       recommended_category: recommendedCategory,
       recommended_severity: recommendedSeverity,
       confidence,
@@ -863,8 +824,8 @@ export async function runIncidentIntelligencePipeline(
       incident_code: inc.code,
       idempotency_key: idempotencyKey,
       status: "unassigned",
-      provider: "groq",
-      model: cfg.classification_model,
+      provider: usedProvider,
+      model: usedModel,
       recommended_category: recommendedCategory,
       recommended_severity: recommendedSeverity,
       confidence,
@@ -941,8 +902,8 @@ export async function runIncidentIntelligencePipeline(
     incident_code: inc.code,
     idempotency_key: idempotencyKey,
     status: "completed",
-    provider: "groq",
-    model: cfg.classification_model,
+    provider: usedProvider,
+    model: usedModel,
     recommended_category: recommendedCategory,
     recommended_severity: recommendedSeverity,
     confidence,

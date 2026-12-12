@@ -3,25 +3,25 @@
 Academic / innovation-expo prototype. All risk scores and simulations are heuristic indicators, **not** verified flood predictions.
 
 ## Run it
+
+The Next.js app in `frontend/` serves both the UI and the REST API (`/api/v1/*`, implemented in
+`frontend/src/app/api/v1/[...path]/route.ts`). The `backend/` folder only holds the district GeoJSON and
+legacy notes: the FastAPI service it describes is not part of this repository.
+
 ```bash
-# 1. Backend (Python 3.12+)
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env                                   # set SECRET_KEY and GROQ_API_KEY (or GEMINI_API_KEY)
-python -m app.import_boundaries districts.geojson      # loads 26 real district boundaries (unverified)
-python -m app.create_admin admin@example.com 'a-strong-password'
-uvicorn app.main:app --reload --port 8000              # docs: http://localhost:8000/docs
-
-# 2. Frontend (Node 20+)
-cd ../frontend
-cp .env.local.example .env.local                       # NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
-npm install && npm run dev                             # http://localhost:3000
+cd frontend
+cp ../.env.example .env.local          # set SECRET_KEY, DATABASE_URL (optional), GROQ_API_KEY and/or GEMINI_API_KEY
+npm install
+npm run dev                            # http://localhost:3000
+npm test                               # unit tests
+npm run typecheck && npm run build     # production build
+npm run ai:check                       # live check of configured AI providers
 ```
-Production: `npm run build && npm start`. Tests: `cd backend && python -m pytest -q` (31 tests).
 
-**Docker (PostgreSQL + API + web):** `SECRET_KEY=$(openssl rand -hex 32) docker compose up --build` (compose/Dockerfiles are provided but were not run in the build sandbox).
-Browser E2E scripts (Playwright + Chrome) are in `e2e-tests/`.
+**Docker:** `SECRET_KEY=$(openssl rand -hex 32) docker compose up --build` (PostgreSQL + web app).
+
+**AI:** see [docs/AI_ENGINE.md](docs/AI_ENGINE.md) for the provider engine, image/text detection and every
+environment variable. The audit and phased roadmap are in [docs/AUDIT_AND_ROADMAP.md](docs/AUDIT_AND_ROADMAP.md).
 
 ## What's in the app
 Landing · Login (user/admin, register, demo mode) · Dashboard · GIS map · Risk assessment · Simulations ·
@@ -48,7 +48,7 @@ invented facilities or statistics. Admin pages, assistant and PDF export need th
 - Tile layers load from third-party servers in the browser and need internet; the build environment had none, so base-map imagery was not visually verified here (boundaries, controls and layers were).
 - No PostGIS / GeoPandas / Rasterio / Alembic yet (geometry stored as GeoJSON JSON; tables created at startup).
 - No Three.js 3D terrain view. Simulations are indicator-based, not hydraulic inundation models.
-- AI providers (Groq, Gemini) are tested with the HTTP call mocked, not against the live services. Rate limiting is in-memory (single process).
+- AI providers (Groq, Gemini) are unit-tested with scripted fakes; live behaviour must be checked with `npm run ai:check` and measured with `npm run eval:images` (no evaluation has been run yet). Rate limiting is in-memory (per process).
 - No emergency resources are bundled: add verified records in Admin → Resources.
 
 
@@ -56,7 +56,7 @@ invented facilities or statistics. Admin pages, assistant and PDF export need th
 
 - **/emergency page**: 6 helplines (each labelled official / secondary / unconfirmed / outdated, with source link) and a 65-facility government hospital directory from the Balochistan Health Department PDF (28 Oct 2025). Data: `backend/app/data/emergency_contacts.json` (copy in `frontend/public/data/`). Numbers were copied from sources and NOT verified by calling.
 - **Place search (cities, roads, streets)**: map search box uses OpenStreetMap Nominatim, restricted to Pakistan / Balochistan viewbox. Results are not stored in the database.
-- **AI**: set `GROQ_API_KEY` (and optionally `GROQ_MODEL`) in `backend/.env`; `AI_PROVIDER=auto` prefers Groq, falls back to Gemini. The assistant may quote phone numbers only from the directory above.
+- **AI**: set `GROQ_API_KEY` and/or `GEMINI_API_KEY`; provider order, models and fallback are configured as described in `docs/AI_ENGINE.md`. The assistant may quote phone numbers only from the directory above.
 - **Known limits**: 26 bundled district boundaries (older division; Balochistan reportedly has 41 districts since July 2026); hospital list has no coordinates; 1700 is the Khyber Pakhtunkhwa PDMA line, not Balochistan's.
 
 
