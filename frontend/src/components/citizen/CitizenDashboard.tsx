@@ -106,40 +106,8 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
 
       <div className="grid min-w-0 grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
         <section
-          aria-labelledby="report-heading"
-          className="flex min-w-0 flex-col justify-between gap-6 rounded-2xl bg-[#0B1424] p-5 text-[#EDF5FA] sm:p-7 lg:col-span-7"
-        >
-          <div className="space-y-3">
-            <p className="text-xs font-medium text-[#8fdde7]">Balochistan public safety</p>
-            <h2 id="report-heading" className="text-2xl font-bold leading-tight text-white sm:text-3xl">
-              Report an emergency
-            </h2>
-            <p className="max-w-lg text-sm leading-relaxed text-slate-300">
-              Send a description, photos and your location. Reports are reviewed by duty staff and routed to the responsible
-              department. You receive a reference number to follow progress.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2.5">
-            <Link
-              href="/report"
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#DC454D] px-5 text-sm font-semibold text-white transition hover:bg-[#c53a42] focus-visible:outline-white"
-            >
-              <Megaphone className="h-4 w-4" aria-hidden />
-              Start a report
-            </Link>
-            <a
-              href="tel:15"
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-white/20 px-4 text-sm font-medium text-white transition hover:bg-white/10"
-            >
-              <Phone className="h-4 w-4" aria-hidden />
-              Life in danger? Call 15
-            </a>
-          </div>
-        </section>
-
-        <section
           aria-labelledby="alerts-heading"
-          className="flex min-w-0 flex-col rounded-2xl border border-ct-border bg-ct-surface lg:col-span-5"
+          className="flex min-w-0 flex-col rounded-2xl border border-ct-border bg-ct-surface shadow-sm lg:col-span-7"
         >
           <div className="flex items-center justify-between border-b border-ct-border px-4 py-3">
             <h2 id="alerts-heading" className="text-sm font-semibold text-ct-text">
@@ -170,41 +138,42 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
             )}
           </div>
         </section>
-      </div>
 
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {QUICK_ACTIONS.map(({ title, detail, href, icon: Icon }) => (
+        <nav aria-label="Quick actions" className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1 lg:content-start">
+          {QUICK_ACTIONS.map(({ title, detail, href, icon: Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              className="group flex items-center gap-3 rounded-2xl border border-ct-border bg-ct-surface p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-[#21C7D9] hover:shadow-md"
+            >
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-cyan-500/15 to-indigo-500/15 text-[#0b8a99] dark:text-[#21C7D9]">
+                <Icon className="h-5 w-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-ct-text">{title}</span>
+                <span className="block truncate text-xs text-ct-muted">{detail}</span>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-ct-muted transition group-hover:translate-x-0.5" aria-hidden />
+            </Link>
+          ))}
           <Link
-            key={href}
-            href={href}
-            className="group flex items-center gap-3 rounded-2xl border border-ct-border bg-ct-surface p-4 transition hover:border-[#21C7D9]"
+            href="/report#track"
+            className="group flex items-center gap-3 rounded-2xl border border-ct-border bg-ct-surface p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-[#21C7D9] hover:shadow-md"
           >
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ct-soft text-ct-secondary">
-              <Icon className="h-5 w-5" aria-hidden />
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-cyan-500/15 to-indigo-500/15 text-[#0b8a99] dark:text-[#21C7D9]">
+              <ClipboardCheck className="h-5 w-5" aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold text-ct-text">{title}</span>
-              <span className="block truncate text-xs text-ct-muted">{detail}</span>
+              <span className="block text-sm font-semibold text-ct-text">{user ? "My reports" : "Track a report"}</span>
+              <span className="block truncate text-xs text-ct-muted">
+                {user ? (reports.length ? `${reports.length} submitted` : "None submitted yet") : "Reference number and PIN"}
+              </span>
             </span>
             <ArrowRight className="h-4 w-4 shrink-0 text-ct-muted transition group-hover:translate-x-0.5" aria-hidden />
           </Link>
-        ))}
-        <Link
-          href="/report#track"
-          className="group flex items-center gap-3 rounded-2xl border border-ct-border bg-ct-surface p-4 transition hover:border-[#21C7D9]"
-        >
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ct-soft text-ct-secondary">
-            <ClipboardCheck className="h-5 w-5" aria-hidden />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-semibold text-ct-text">{user ? "My reports" : "Track a report"}</span>
-            <span className="block truncate text-xs text-ct-muted">
-              {user ? (reports.length ? `${reports.length} submitted` : "None submitted yet") : "Reference number and PIN"}
-            </span>
-          </span>
-          <ArrowRight className="h-4 w-4 shrink-0 text-ct-muted transition group-hover:translate-x-0.5" aria-hidden />
-        </Link>
+        </nav>
       </div>
+
     </div>
   );
 }

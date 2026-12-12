@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowRight, Megaphone, Radar, ShieldAlert, Sparkles } from "lucide-react";
+import { Activity, ArrowRight, Megaphone, Phone, Radar, ShieldAlert, Sparkles } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useAsync } from "@/lib/hooks";
 import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
@@ -46,7 +46,7 @@ function ProvinceArt() {
     };
   }, []);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-full w-full" aria-hidden>
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-full w-full" preserveAspectRatio="xMidYMid meet" aria-hidden>
       <defs>
         <linearGradient id="ct-prov-fill" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.28" />
@@ -122,88 +122,102 @@ export function WelcomeHero() {
   const firstName = user?.full_name?.trim().split(/\s+/)[0];
   const ov = overviewQ.data;
 
+  const tiles = [
+    {
+      href: "/live",
+      icon: place?.w ? (
+        <WeatherIcon code={place.w.weather_code} isDay={place.w.is_day} className="h-7 w-7 text-amber-300" />
+      ) : (
+        <Radar className="h-7 w-7 text-cyan-300" aria-hidden />
+      ),
+      value: place?.w ? (place.w.temperature_c === null ? "–" : `${Math.round(place.w.temperature_c)}°`) : "Live",
+      label: place?.w ? `${place.name} · ${place.w.condition}` : "Weather for your place",
+    },
+    {
+      href: "/alerts",
+      icon: <ShieldAlert className="h-7 w-7 text-red-300" aria-hidden />,
+      value: ov ? String(ov.active_alerts) : "–",
+      label: "Active official alerts",
+    },
+    {
+      href: "/map",
+      icon: <Activity className="h-7 w-7 text-cyan-300" aria-hidden />,
+      value: ov ? String(ov.verified_reports_7d) : "–",
+      label: "Verified reports, 7 days",
+    },
+  ];
+
   return (
     <section
       aria-labelledby="welcome-heading"
-      className="relative isolate overflow-hidden rounded-3xl bg-[#07101f] text-white shadow-2xl ring-1 ring-white/10"
+      className="relative isolate overflow-hidden rounded-3xl bg-[#07101f] text-white shadow-xl ring-1 ring-white/10"
     >
       <div className="ct-aurora pointer-events-none absolute inset-0 -z-10" aria-hidden />
-      <div className="pointer-events-none absolute -right-6 top-1/2 -z-10 hidden h-[118%] w-[52%] -translate-y-1/2 opacity-90 sm:block" aria-hidden>
-        <ProvinceArt />
-      </div>
-      <div className="pointer-events-none absolute -right-20 -top-10 -z-10 h-56 w-56 opacity-40 sm:hidden" aria-hidden>
-        <ProvinceArt />
-      </div>
-
-      <div className="relative p-5 sm:p-8 lg:max-w-[62%]">
-        <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">
-          <Sparkles className="h-3.5 w-3.5" aria-hidden /> CrisisTwin AI · Balochistan
-          {clock && <span className="ml-1 rounded-full bg-white/10 px-2 py-0.5 font-medium normal-case tracking-normal text-white/80">Quetta {clock}</span>}
-        </p>
-        <h1 id="welcome-heading" className="mt-3 text-[2rem] font-black leading-[1.1] tracking-tight sm:text-5xl">
-          {hour === null ? "Welcome" : greeting(hour)}
-          {firstName ? `, ${firstName}` : ""}
-          <span className="block bg-gradient-to-r from-cyan-300 via-sky-300 to-indigo-300 bg-clip-text text-transparent">
-            Khush aamdeed
-          </span>
-        </h1>
-        <p className="mt-3 max-w-xl text-[13px] leading-relaxed text-slate-300 sm:text-base">
-          Your live safety companion for Balochistan: weather where you are, earthquakes, verified alerts, and a fast way to report an
-          emergency to the right department.
-        </p>
-
-        <div className="mt-5 flex flex-wrap gap-2.5">
-          <Link
-            href="/report"
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-[#DC454D] px-5 text-sm font-bold text-white shadow-lg shadow-red-900/40 transition hover:-translate-y-0.5 hover:bg-[#c53a42]"
-          >
-            <Megaphone className="h-4 w-4" aria-hidden /> Report an emergency
-          </Link>
-          <Link
-            href="/live"
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl bg-white/10 px-5 text-sm font-semibold text-white ring-1 ring-white/20 backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/20"
-          >
-            <Radar className="h-4 w-4" aria-hidden /> Live 3D map
-            <ArrowRight className="h-4 w-4" aria-hidden />
-          </Link>
-        </div>
-
-        <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          <Link href="/live" className="col-span-2 flex items-center gap-3 rounded-2xl bg-white/[0.07] p-3 ring-1 ring-white/10 backdrop-blur transition hover:bg-white/[0.12] sm:col-span-1">
-            {place?.w ? (
-              <>
-                <WeatherIcon code={place.w.weather_code} isDay={place.w.is_day} className="h-9 w-9 shrink-0 text-amber-300" />
-                <span className="min-w-0">
-                  <span className="block text-2xl font-extrabold leading-none tabular-nums">
-                    {place.w.temperature_c === null ? "–" : `${Math.round(place.w.temperature_c)}°`}
-                  </span>
-                  <span className="block truncate text-[11px] text-white/70">
-                    {place.name} · {place.w.condition}
-                  </span>
-                </span>
-              </>
-            ) : (
-              <>
-                <Radar className="h-8 w-8 shrink-0 text-cyan-300" aria-hidden />
-                <span className="text-xs text-white/80">See live weather for your place</span>
-              </>
+      <div className="grid items-center gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)]">
+        <div className="relative min-w-0 p-5 sm:p-7 lg:p-8">
+          <div className="pointer-events-none absolute -right-8 -top-6 -z-10 h-44 w-44 opacity-40 lg:hidden" aria-hidden>
+            <ProvinceArt />
+          </div>
+          <p className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden /> CrisisTwin AI · Balochistan
+            {clock && (
+              <span className="rounded-full bg-white/10 px-2 py-0.5 font-medium normal-case tracking-normal text-white/80">
+                Quetta {clock}
+              </span>
             )}
-          </Link>
-          <Link href="/alerts" className="flex items-center gap-3 rounded-2xl bg-white/[0.07] p-3 ring-1 ring-white/10 backdrop-blur transition hover:bg-white/[0.12]">
-            <ShieldAlert className="h-7 w-7 shrink-0 text-red-300" aria-hidden />
-            <span>
-              <span className="block text-2xl font-extrabold leading-none tabular-nums">{ov ? ov.active_alerts : "–"}</span>
-              <span className="block text-[11px] text-white/70">Active alerts</span>
+          </p>
+          <h1 id="welcome-heading" className="mt-3 text-[1.75rem] font-extrabold leading-[1.12] tracking-tight sm:text-4xl xl:text-[2.6rem]">
+            {hour === null ? "Welcome" : greeting(hour)}
+            {firstName ? `, ${firstName}` : ""}
+            <span className="block bg-gradient-to-r from-cyan-300 via-sky-300 to-indigo-300 bg-clip-text text-transparent">
+              Khush aamdeed
             </span>
-          </Link>
-          <Link href="/map" className="flex items-center gap-3 rounded-2xl bg-white/[0.07] p-3 ring-1 ring-white/10 backdrop-blur transition hover:bg-white/[0.12]">
-            <Activity className="h-7 w-7 shrink-0 text-cyan-300" aria-hidden />
-            <span>
-              <span className="block text-2xl font-extrabold leading-none tabular-nums">{ov ? ov.verified_reports_7d : "–"}</span>
-              <span className="block text-[11px] text-white/70">Verified reports, 7 days</span>
-            </span>
-          </Link>
+          </h1>
+          <p className="mt-3 max-w-lg text-[13px] leading-relaxed text-slate-300 sm:text-[15px]">
+            Live weather where you are, earthquakes and verified alerts, and a fast way to report an emergency to the right department.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-2.5">
+            <Link
+              href="/report"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#DC454D] px-5 text-sm font-bold text-white shadow-lg shadow-red-900/30 transition hover:-translate-y-0.5 hover:bg-[#c53a42]"
+            >
+              <Megaphone className="h-4 w-4" aria-hidden /> Report an emergency
+            </Link>
+            <Link
+              href="/live"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-white/10 px-5 text-sm font-semibold text-white ring-1 ring-white/20 backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/20"
+            >
+              <Radar className="h-4 w-4" aria-hidden /> Live 3D map
+              <ArrowRight className="h-4 w-4" aria-hidden />
+            </Link>
+            <a
+              href="tel:1122"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-white/85 underline-offset-4 hover:underline"
+            >
+              <Phone className="h-4 w-4" aria-hidden /> Rescue 1122
+            </a>
+          </div>
         </div>
+        <div className="relative hidden h-full min-h-[260px] p-6 lg:block" aria-hidden>
+          <ProvinceArt />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-px border-t border-white/10 bg-white/10 sm:grid-cols-3">
+        {tiles.map((t) => (
+          <Link
+            key={t.href}
+            href={t.href}
+            className="group flex items-center gap-3 bg-[#07101f]/80 px-5 py-3.5 backdrop-blur transition hover:bg-white/[0.06]"
+          >
+            <span className="shrink-0">{t.icon}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-xl font-extrabold leading-none tabular-nums">{t.value}</span>
+              <span className="mt-1 block truncate text-xs text-white/70">{t.label}</span>
+            </span>
+            <ArrowRight className="h-4 w-4 shrink-0 text-white/40 transition group-hover:translate-x-0.5 group-hover:text-white/80" aria-hidden />
+          </Link>
+        ))}
       </div>
     </section>
   );

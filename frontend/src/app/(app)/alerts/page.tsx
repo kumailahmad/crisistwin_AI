@@ -10,6 +10,7 @@ import { alerts, districts } from "@/lib/services";
 import { STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
 import type { AlertItem } from "@/lib/types";
 import { slicePage } from "@/lib/utils/perf";
+import { AiBriefingCard } from "@/components/alerts/AiBriefingCard";
 
 type AlertTab = "all" | "my_district" | "critical" | "high" | "resolved";
 
@@ -101,6 +102,13 @@ export default function CitizenAlertsPage() {
           </Select>
         }
       />
+
+      {!demo && (
+        <AiBriefingCard
+          districtId={effectiveDistrictId ?? null}
+          districtName={(ds.data ?? []).find((d) => d.id === effectiveDistrictId)?.name ?? null}
+        />
+      )}
 
       {demo && (
         <Notice>
