@@ -114,14 +114,16 @@ export function AgentSettingsTab({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label="Groq Classification Model">
+            <Field label="Classification model override">
               <Input
+                placeholder="Server default (e.g. groq:model-id)"
                 value={form.classification_model}
                 onChange={(e) => setForm((s) => ({ ...s, classification_model: e.target.value }))}
               />
             </Field>
-            <Field label="Groq Vision Model">
+            <Field label="Vision model override">
               <Input
+                placeholder="Server default (must be vision-capable)"
                 value={form.vision_model}
                 onChange={(e) => setForm((s) => ({ ...s, vision_model: e.target.value }))}
               />

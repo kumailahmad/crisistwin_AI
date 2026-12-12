@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { activeAssignedIncidentIdSet } from "../utils/perf";
 import { encryptSecret } from "./cryptoSecrets";
+import { parseModelOverride } from "./intelligence";
 import { evaluateRoutingRules } from "./routingEngine";
 import {
   dispatchDepartmentNotifications,
@@ -676,11 +677,14 @@ export async function handleDepartmentRoutes(params: {
         if (typeof body.analyze_images_with_vision === "boolean") {
           store.agentConfig.analyze_images_with_vision = body.analyze_images_with_vision;
         }
-        if (typeof body.classification_model === "string" && body.classification_model.trim()) {
-          store.agentConfig.classification_model = body.classification_model.trim().slice(0, 100);
-        }
-        if (typeof body.vision_model === "string" && body.vision_model.trim()) {
-          store.agentConfig.vision_model = body.vision_model.trim().slice(0, 100);
+        for (const key of ["classification_model", "vision_model"] as const) {
+          const raw = body[key];
+          if (typeof raw !== "string") continue;
+          const value = raw.trim().slice(0, 120);
+          if (value && !parseModelOverride(value)) {
+            return err(400, `${key} must be empty (use server configuration) or written as provider:model, e.g. gemini:model-name`);
+          }
+          store.agentConfig[key] = value;
         }
         if (typeof body.confidence_threshold === "number" && body.confidence_threshold >= 0 && body.confidence_threshold <= 1) {
           store.agentConfig.confidence_threshold = Math.round(body.confidence_threshold * 100) / 100;

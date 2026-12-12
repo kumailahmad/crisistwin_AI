@@ -1,10 +1,20 @@
 import crypto from "crypto";
-import { resolveProvider } from "./ai";
+import { overridesFromAiConfig } from "./ai";
+import { analyzeImage, relevanceToEvidenceClassification, type ImageAnalysis } from "./detection";
 import { getEvidenceLimits, type ImageInspectionResult } from "./imageSecurity";
+import {
+  getIntelligenceEngine,
+  parseModelOverride,
+  redactSecrets,
+  type EngineOverrides,
+  type IntelligenceEngine,
+} from "./intelligence";
+import { requireSecretKey } from "./secrets";
 import type {
   AiConfig,
   EvidenceClassification,
   EvidenceVerificationResult,
+  ImageAnalysisSummary,
   IncidentType,
 } from "@/lib/types";
 
@@ -16,23 +26,6 @@ const ALLOWED_CLASSIFICATIONS = new Set<EvidenceClassification>([
   "SCREENSHOT_OR_MEME",
   "UNCLEAR_OR_UNVERIFIABLE",
 ]);
-
-const CATEGORY_GUIDANCE: Record<string, string> = {
-  flood: "visible floodwater, submerged streets, inundated homes/crops, overflowing rivers, or water damage",
-  flash_flood: "rapid water flow, inundated roads/bridges, mud/water surge, or flood damage",
-  heavy_rain: "heavy storm flooding, waterlogged roads, storm damage, or overflowing drains",
-  fire: "visible flames, active fire, smoke plumes, charred structures, or fire damage",
-  earthquake: "collapsed structures, cracked walls/foundations, rubble, or structural earthquake damage",
-  building_collapse: "collapsed or partially collapsed building, structural rubble, or damaged roof/walls",
-  road_accident: "visible vehicle collision, crashed/overturned vehicles, or road traffic accident damage",
-  landslide: "visible slope failure, rockfall, mudslide debris, or landslide-blocked roads",
-  road_blocked: "debris, floodwater, fallen trees/rocks, or damage obstructing a road or bridge",
-  infrastructure_damage: "damaged bridges, power lines, roads, canals, culverts, or public buildings",
-  drought: "severely parched land, dried reservoirs/wells, or acute water scarcity conditions",
-  medical: "medical emergency scene, injured person needing assistance, ambulance/clinic emergency",
-  missing_person: "search/rescue operation or emergency scene context",
-  other: "clear real-world emergency, disaster damage, hazard, or rescue situation",
-};
 
 export const USER_MSG_REJECT_SELFIE = "Selfies and personal photographs are not accepted.";
 export const USER_MSG_REJECT_UNRELATED = "This image does not appear to show crisis-related evidence.";
@@ -105,7 +98,7 @@ export function decideEvidenceOutcome(input: EvidenceDecisionInput): {
     return {
       status: "verified",
       classification: "VALID_CRISIS_EVIDENCE",
-      user_message: "Verified crisis evidence.",
+      user_message: "Photo accepted as possible crisis evidence. The report will still be reviewed.",
       reason: input.reason?.trim() || "Visual crisis evidence matches the reported emergency category.",
     };
   }
@@ -125,7 +118,7 @@ export function decideEvidenceOutcome(input: EvidenceDecisionInput): {
 }
 
 function secretKey(): string {
-  return process.env.SECRET_KEY || "dev-only-change-me";
+  return requireSecretKey();
 }
 
 interface TokenClaims {
@@ -176,168 +169,32 @@ export function verifyEvidenceToken(
   }
 }
 
-function buildVisionPrompt(incidentType: IncidentType, description?: string): string {
-  const expected = CATEGORY_GUIDANCE[incidentType] || CATEGORY_GUIDANCE.other;
-  const safeDesc = (description || "").trim().slice(0, 300);
-  return [
-    `You are the CrisisTwin AI Strict Evidence Image Verifier for Balochistan disaster reporting.`,
-    `Selected crisis category: "${incidentType}" (expected visual cues: ${expected}).`,
-    safeDesc ? `Reporter context: "${safeDesc}"` : "",
-    ``,
-    `Classify the uploaded photo into EXACTLY ONE category:`,
-    `- VALID_CRISIS_EVIDENCE: Real photo documenting a disaster, hazard, emergency damage, or people affected by an emergency.`,
-    `- PERSONAL_SELFIE: Front-camera selfie or close-up self-portrait with no emergency scene.`,
-    `- PORTRAIT_OR_PERSONAL_PHOTO: Family portrait, posed person/group photo, social/casual personal photo without emergency context.`,
-    `- UNRELATED_IMAGE: Food, animals/pets, indoor furniture, random scenic landscape/sky without crisis damage, objects, or unrelated photos.`,
-    `- SCREENSHOT_OR_MEME: Phone/app screenshot, text graphic, cartoon, meme, or social media image.`,
-    `- UNCLEAR_OR_UNVERIFIABLE: Extremely blurry, pitch dark, obstructed, or ambiguous image where crisis evidence cannot be confirmed.`,
-    ``,
-    `CRITICAL RULES:`,
-    `1. A person appearing in an image MUST NOT automatically cause rejection. Injured people, evacuees, people stranded in floodwater, or responders at an emergency scene ARE VALID_CRISIS_EVIDENCE.`,
-    `2. A scenic landscape (trees, hills, clear river, sunny road) with NO visible flood/fire/landslide/damage must be UNRELATED_IMAGE.`,
-    `3. Set matches_category=true ONLY if the image visually supports "${incidentType}" (or a closely related emergency hazard).`,
-    ``,
-    `Respond ONLY with valid JSON:`,
-    `{"classification":"VALID_CRISIS_EVIDENCE|PERSONAL_SELFIE|PORTRAIT_OR_PERSONAL_PHOTO|UNRELATED_IMAGE|SCREENSHOT_OR_MEME|UNCLEAR_OR_UNVERIFIABLE","confidence":0.0,"matches_category":true,"contains_person":false,"reason":"One short factual sentence"}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+function evidenceOverrides(aiConfig?: AiConfig, visionModel?: string): EngineOverrides | undefined {
+  const base = overridesFromAiConfig(aiConfig) ?? {};
+  const vision = parseModelOverride(visionModel);
+  return vision ? { ...base, visionModels: { [vision.provider]: vision.model } } : base;
 }
 
-function parseJsonSafe(raw: string): Record<string, unknown> | null {
-  try {
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    const start = raw.indexOf("{");
-    const end = raw.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
+const IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/webp"] as const);
 
-async function callGroqVisionClassifier(
-  imageDataUrl: string,
-  prompt: string,
-  model: string,
-  groqKey: string
-): Promise<{ rawText: string; model: string }> {
-  const candidates = [model, "meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"].filter(
-    (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
-  );
-
-  let lastErr: Error | null = null;
-  for (const targetModel of candidates) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 18_000);
-    try {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${groqKey}`,
-        },
-        body: JSON.stringify({
-          model: targetModel,
-          temperature: 0.1,
-          max_tokens: 220,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: prompt },
-                { type: "image_url", image_url: { url: imageDataUrl } },
-              ],
-            },
-          ],
-        }),
-        signal: ctl.signal,
-      });
-      if (!res.ok) {
-        lastErr = new Error(`Groq vision HTTP ${res.status}`);
-        if (res.status === 400 || res.status === 404) continue;
-        throw lastErr;
-      }
-      const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      const text = (data.choices?.[0]?.message?.content ?? "").trim();
-      if (!text) throw new Error("Groq vision returned empty response");
-      return { rawText: text, model: targetModel };
-    } catch (e) {
-      lastErr = e instanceof Error ? e : new Error("Groq vision failed");
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  throw lastErr || new Error("Groq vision unavailable");
-}
-
-async function callGeminiVisionClassifier(
-  base64Data: string,
-  mimeType: string,
-  prompt: string,
-  geminiKey: string,
-  configuredModel?: string
-): Promise<{ rawText: string; model: string }> {
-  const model = configuredModel?.startsWith("gemini-")
-    ? configuredModel
-    : process.env.GEMINI_MODEL || "gemini-2.0-flash";
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 18_000);
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": geminiKey,
-        },
-        body: JSON.stringify({
-          generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 220,
-            responseMimeType: "application/json",
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: mimeType, data: base64Data } },
-              ],
-            },
-          ],
-        }),
-        signal: ctl.signal,
-      }
-    );
-    if (!res.ok) throw new Error(`Gemini vision HTTP ${res.status}`);
-    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    const text = (json.candidates?.[0]?.content?.parts?.[0]?.text ?? "").trim();
-    if (!text) throw new Error("Gemini vision returned empty response");
-    return { rawText: text, model };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export interface VisionModelOverride {
-  classify: (params: {
-    base64: string;
-    contentType: string;
-    prompt: string;
-  }) => Promise<{ rawText: string; provider: string; model: string }>;
+function toSummary(a: ImageAnalysis): ImageAnalysisSummary {
+  return {
+    is_crisis_related: a.is_crisis_related,
+    incident_category: a.incident_category,
+    detected_objects: a.detected_objects,
+    visible_hazards: a.visible_hazards,
+    severity_estimate: a.severity_estimate,
+    confidence: a.confidence,
+    description: a.description,
+    recommended_actions: a.recommended_actions,
+    requires_human_verification: true,
+  };
 }
 
 /**
- * Verify a sanitized crisis evidence image on the server using the configured Vision AI provider.
- * Safe failure mode: if AI is unavailable or returns invalid output, marks photo as `pending_review`
- * and never silently marks it verified.
+ * Check a sanitised evidence photo with a vision-capable model and apply the deterministic
+ * decision rules. Safe failure: if no vision model is configured, every provider fails, or the
+ * output is invalid, the photo is marked `pending_review` and is never auto-accepted.
  */
 export async function verifyCrisisEvidenceImage(params: {
   buffer: Buffer;
@@ -345,100 +202,38 @@ export async function verifyCrisisEvidenceImage(params: {
   sha256: string;
   incidentType: IncidentType;
   description?: string;
-  visionModel?: string;
   aiConfig?: AiConfig;
-  visionOverride?: VisionModelOverride;
+  /** Admin vision override in `provider:model` form (Agent Settings); legacy bare names are ignored. */
+  visionModel?: string;
+  /** Injected in tests; defaults to the shared engine. */
+  engine?: IntelligenceEngine;
 }): Promise<EvidenceVerificationResult> {
   const { buffer, inspection, sha256, incidentType, description } = params;
   const { minConfidence } = getEvidenceLimits();
-  const prompt = buildVisionPrompt(incidentType, description);
-  const b64 = buffer.toString("base64");
-  const dataUrl = `data:${inspection.contentType};base64,${b64}`;
+  const mimeType = inspection.contentType as "image/jpeg" | "image/png" | "image/webp";
 
-  let rawText = "";
-  let usedProvider: string | null = null;
-  let usedModel: string | null = null;
-  let aiAvailable = false;
-
-  try {
-    if (params.visionOverride) {
-      const out = await params.visionOverride.classify({
-        base64: b64,
-        contentType: inspection.contentType,
-        prompt,
-      });
-      rawText = out.rawText;
-      usedProvider = out.provider;
-      usedModel = out.model;
-      aiAvailable = true;
-    } else {
-      const groqKey = process.env.GROQ_API_KEY?.trim();
-      const geminiKey = process.env.GEMINI_API_KEY?.trim();
-      const pref = resolveProvider(params.aiConfig);
-
-      if (pref === "groq" && groqKey) {
-        try {
-          const out = await callGroqVisionClassifier(
-            dataUrl,
-            prompt,
-            params.visionModel || process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
-            groqKey
-          );
-          rawText = out.rawText;
-          usedProvider = "groq";
-          usedModel = out.model;
-          aiAvailable = true;
-        } catch (groqErr) {
-          const allowFallback = (params.aiConfig?.provider_preference ?? "auto") === "auto";
-          if (allowFallback && geminiKey) {
-            const out = await callGeminiVisionClassifier(b64, inspection.contentType, prompt, geminiKey, params.aiConfig?.model);
-            rawText = out.rawText;
-            usedProvider = "gemini";
-            usedModel = out.model;
-            aiAvailable = true;
-          } else {
-            throw groqErr;
-          }
-        }
-      } else if (pref === "gemini" && geminiKey) {
-        const out = await callGeminiVisionClassifier(b64, inspection.contentType, prompt, geminiKey, params.aiConfig?.model);
-        rawText = out.rawText;
-        usedProvider = "gemini";
-        usedModel = out.model;
-        aiAvailable = true;
-      } else if (groqKey) {
-        const out = await callGroqVisionClassifier(
-          dataUrl,
-          prompt,
-          params.visionModel || "meta-llama/llama-4-scout-17b-16e-instruct",
-          groqKey
-        );
-        rawText = out.rawText;
-        usedProvider = "groq";
-        usedModel = out.model;
-        aiAvailable = true;
-      }
+  let analysis: ImageAnalysis | null = null;
+  let failureReason = "";
+  if (!IMAGE_MIME.has(mimeType)) {
+    failureReason = "Unsupported image type for analysis.";
+  } else {
+    try {
+      analysis = await analyzeImage(
+        { base64: buffer.toString("base64"), mimeType, reportedType: incidentType, reporterDescription: description },
+        { engine: params.engine ?? getIntelligenceEngine(), overrides: evidenceOverrides(params.aiConfig, params.visionModel) }
+      );
+    } catch (err) {
+      failureReason = redactSecrets(err instanceof Error ? err.message : "Vision analysis failed").slice(0, 240);
     }
-  } catch {
-    aiAvailable = false;
   }
 
-  let parsed: Record<string, unknown> | null = aiAvailable ? parseJsonSafe(rawText) : null;
-  if (aiAvailable && !parsed) {
-    aiAvailable = false;
-  }
-
-  const rawClass = String(parsed?.classification ?? "").toUpperCase().trim() as EvidenceClassification;
-  const classification: EvidenceClassification = ALLOWED_CLASSIFICATIONS.has(rawClass)
-    ? rawClass
+  const aiAvailable = analysis !== null;
+  const classification: EvidenceClassification = analysis
+    ? relevanceToEvidenceClassification(analysis.relevance)
     : "UNCLEAR_OR_UNVERIFIABLE";
-  const confidence =
-    typeof parsed?.confidence === "number" && Number.isFinite(parsed.confidence)
-      ? Math.max(0, Math.min(1, Math.round(parsed.confidence * 100) / 100))
-      : 0;
-  const matchesCategory = parsed?.matches_category === true;
-  const containsPerson = parsed?.contains_person === true;
-  const reason = typeof parsed?.reason === "string" ? parsed.reason.slice(0, 260) : "";
+  const confidence = analysis?.confidence ?? 0;
+  const matchesCategory = analysis?.matches_reported_category ?? false;
+  const containsPerson = analysis?.contains_person ?? false;
 
   const decision = decideEvidenceOutcome({
     classification,
@@ -446,34 +241,36 @@ export async function verifyCrisisEvidenceImage(params: {
     matches_category: matchesCategory,
     contains_person: containsPerson,
     ai_available: aiAvailable,
-    reason,
+    reason: analysis ? analysis.description.slice(0, 260) : failureReason,
     minConfidence,
   });
 
+  const provider = analysis?.provider ?? null;
+  const model = analysis?.model ?? null;
   const evidence_token = signEvidenceToken({
     sha256,
     incidentType,
     status: decision.status,
     classification: decision.classification,
-    confidence: aiAvailable ? confidence : 0,
-    matches_category: aiAvailable ? matchesCategory : false,
-    contains_person: aiAvailable ? containsPerson : false,
+    confidence,
+    matches_category: matchesCategory,
+    contains_person: containsPerson,
     reason: decision.reason,
     ai_available: aiAvailable,
-    provider: usedProvider,
-    model: usedModel,
+    provider,
+    model,
   });
 
   return {
     status: decision.status,
     classification: decision.classification,
-    confidence: aiAvailable ? confidence : 0,
-    matches_category: aiAvailable ? matchesCategory : false,
-    contains_person: aiAvailable ? containsPerson : false,
+    confidence,
+    matches_category: matchesCategory,
+    contains_person: containsPerson,
     user_message: decision.user_message,
     reason: decision.reason,
-    provider: usedProvider,
-    model: usedModel,
+    provider,
+    model,
     ai_available: aiAvailable,
     detected_format: inspection.format,
     width: inspection.width,
@@ -483,5 +280,6 @@ export async function verifyCrisisEvidenceImage(params: {
     exif_stripped: true,
     had_exif: inspection.hadExif,
     evidence_token,
+    ai_analysis: analysis ? toSummary(analysis) : null,
   };
 }

@@ -47,6 +47,7 @@ import {
   type StoredMedia,
   type StoredUser,
 } from "@/lib/server/store";
+import { handleAiAdminRoutes } from "@/lib/server/aiAdminApi";
 import { handleDepartmentRoutes } from "@/lib/server/departmentApi";
 import { recoverStalePendingIncidents, runIncidentIntelligencePipeline } from "@/lib/server/routingAgent";
 import { getDbStatus, isDatabaseConfigured, sendAdminAccountAlert, type SyncScope } from "@/lib/server/supabaseDb";
@@ -487,6 +488,14 @@ async function handleInner(
     requireUser: () => getUser(req, store),
   });
   if (deptHandled) return { res: deptHandled, storeDurMs, store };
+
+  const aiAdminHandled = await handleAiAdminRoutes({
+    segs,
+    method,
+    store,
+    requireAdmin: () => requireAdmin(req, store),
+  });
+  if (aiAdminHandled) return { res: aiAdminHandled, storeDurMs, store };
 
   // ---- HEALTH & OPENAPI ----
   if (method === "GET" && route === "health") {

@@ -335,6 +335,21 @@ export interface EvidenceVerificationResult {
   exif_stripped: boolean;
   had_exif: boolean;
   evidence_token?: string;
+  /** Structured AI image analysis, present only when a vision model actually analysed the photo. */
+  ai_analysis?: ImageAnalysisSummary | null;
+}
+
+/** Public subset of the server-side image analysis. All fields are AI-inferred, never confirmed. */
+export interface ImageAnalysisSummary {
+  is_crisis_related: boolean;
+  incident_category: string | null;
+  detected_objects: string[];
+  visible_hazards: string[];
+  severity_estimate: IncidentSeverity | null;
+  confidence: number;
+  description: string;
+  recommended_actions: string[];
+  requires_human_verification: true;
 }
 
 export interface IncidentMediaMeta {
