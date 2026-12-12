@@ -1,3 +1,4 @@
+import { buildAssistantLiveContext } from "@/lib/server/assistantLive";
 import crypto from "crypto";
 import { after, NextRequest, NextResponse } from "next/server";
 import { assess as runRiskAssess } from "@/lib/demo/riskEngine";
@@ -2487,8 +2488,11 @@ async function handleInner(
       ctx.assessment = { id: a.id, category: a.category, score: a.score, result: a.result };
     }
 
+    const liveDistrictName = resolvedDistrictId ? (dNameMap.get(resolvedDistrictId) ?? null) : null;
+    Object.assign(ctx, await buildAssistantLiveContext({ lat, lon, districtName: liveDistrictName }));
+
     const langLabel = language === "ur" ? "Urdu (اردو)" : language === "bal" ? "Balochi (بلوچی / Balochi)" : "English";
-    const prompt = `Language: ${langLabel}\nContext (JSON): ${JSON.stringify(ctx)}\nQuestion: ${message}`;
+    const prompt = `App language setting (hint only, reply in the language and script of the question): ${langLabel}\nContext (JSON): ${JSON.stringify(ctx)}\nQuestion: ${message}`;
     const startMs = Date.now();
     const usedProvider = resolveProvider(store.aiConfig) ?? "unconfigured";
     const wantsStream = Boolean(body.stream || req.headers.get("accept")?.includes("text/event-stream"));
