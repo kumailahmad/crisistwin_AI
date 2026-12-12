@@ -1,4 +1,7 @@
 "use client";
+import { TrackingSteps } from "@/components/incidents/TrackingSteps";
+import { PendingLocationFix } from "@/components/incidents/PendingLocationFix";
+import { formatCoords } from "@/lib/utils/location";
 import { IncidentTypeIcon } from "@/components/incidents/IncidentTypeIcon";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -44,7 +47,7 @@ import {
 import { useAuth } from "@/lib/auth/AuthContext";
 import { saveGuestReceipt } from "@/lib/auth/token";
 import { cn } from "@/lib/cn";
-import { findStaticDistrictCentroid, STATIC_DISTRICTS } from "@/lib/data/districtsStatic";
+import { STATIC_DISTRICTS } from "@/lib/data/districtsStatic";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { incidents } from "@/lib/services";
 import { slicePage } from "@/lib/utils/perf";
@@ -295,16 +298,14 @@ export default function ReportEmergencyPage() {
     setManualDistrict(name);
     setStepErr(null);
     if (!name) return;
-    const c = findStaticDistrictCentroid(name);
-    if (c && c.length >= 2) {
-      setLoc({ lat: c[1], lon: c[0], source: "manual" });
-      if (!place.trim()) setPlace(`${name} district (manual selection)`);
-    }
+    // A district alone is not a location. Keep coordinates empty (the report is marked
+    // "location pending") instead of placing a pin at the district centre.
+    if (!place.trim() || place.endsWith("(selected by reporter)")) setPlace(`${name} district (selected by reporter)`);
   }
 
   function validateStep(targetStep = step): string | null {
-    if (targetStep === 3 && !loc) {
-      return "Please share your GPS location, tap the map pin, or manually select your district.";
+    if (targetStep === 3 && !loc && place.trim().length < 3) {
+      return "Share your GPS location, tap the map, or select your district and describe the place.";
     }
     if (targetStep === 4) {
       if (desc.trim().length < 10) {
@@ -343,10 +344,10 @@ export default function ReportEmergencyPage() {
       type,
       severity,
       description: desc.trim(),
-      latitude: loc!.lat,
-      longitude: loc!.lon,
-      accuracy_m: loc!.accuracy ?? null,
-      location_source: loc!.source,
+      latitude: loc?.lat ?? null,
+      longitude: loc?.lon ?? null,
+      accuracy_m: loc?.accuracy ?? null,
+      location_source: loc?.source ?? "none",
       place_text: place.trim() || undefined,
       contact_phone: phone.trim() || undefined,
       people_affected: people ? Number(people) : null,
@@ -384,10 +385,10 @@ export default function ReportEmergencyPage() {
           type,
           severity,
           description: desc.trim(),
-          latitude: loc!.lat,
-          longitude: loc!.lon,
-          accuracy_m: loc!.accuracy ?? null,
-          location_source: loc!.source,
+          latitude: loc?.lat ?? null,
+          longitude: loc?.lon ?? null,
+          accuracy_m: loc?.accuracy ?? null,
+          location_source: loc?.source ?? "none",
           place_text: place.trim() || undefined,
           contact_phone: phone.trim() || undefined,
           people_affected: people ? Number(people) : null,
@@ -540,7 +541,7 @@ export default function ReportEmergencyPage() {
                   </div>
                   <p className="mt-1 line-clamp-1 text-ct-text">{d.description}</p>
                   <p className="text-[11px] text-ct-muted tabular-nums">
-                    Saved {fmtDate(d.saved_at)} · {d.latitude.toFixed(3)}, {d.longitude.toFixed(3)}
+                    Saved {fmtDate(d.saved_at)} · {formatCoords(d.latitude, d.longitude, 3)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -766,8 +767,8 @@ export default function ReportEmergencyPage() {
 
                 <div className="rounded-2xl border border-ct-border bg-ct-soft/60 p-4">
                   <Field
-                    label="Manual District Selection (if GPS is unavailable)"
-                    hint="Choosing a district places the report pin in that district so coordinators can triage it."
+                    label="No GPS? Select your district"
+                    hint="Without a pin your report is marked “location pending”. Responders will ask you for the exact place."
                   >
                     <Select
                       value={manualDistrict}
@@ -870,7 +871,7 @@ export default function ReportEmergencyPage() {
                   <div className="flex justify-between gap-4 px-4 py-3">
                     <dt className="text-ct-muted">Location</dt>
                     <dd className="text-right font-mono text-xs font-semibold text-ct-text tabular-nums">
-                      {loc ? `${loc.lat.toFixed(4)}°N, ${loc.lon.toFixed(4)}°E` : "Not selected"}
+                      {loc ? `${loc.lat.toFixed(4)}°N, ${loc.lon.toFixed(4)}°E` : `Location pending${place.trim() ? ` · ${place.trim()}` : ""}`}
                       {place ? ` · ${place}` : ""}
                     </dd>
                   </div>
@@ -1015,7 +1016,7 @@ export default function ReportEmergencyPage() {
                 <p className="mt-1 line-clamp-2 text-sm text-ct-secondary">{i.description}</p>
                 <p className="mt-2 flex items-center gap-1 text-[11px] text-ct-muted tabular-nums">
                   <MapPin className="h-3 w-3 shrink-0" />
-                  {i.district_name ?? i.place_text ?? `${i.latitude.toFixed(3)}, ${i.longitude.toFixed(3)}`} ·{" "}
+                  {i.district_name ?? i.place_text ?? formatCoords(i.latitude, i.longitude, 3)} ·{" "}
                   {fmtDate(i.created_at)}
                   {i.photo_count ? ` · ${i.photo_count} photo(s)` : ""}
                 </p>
@@ -1110,8 +1111,24 @@ export default function ReportEmergencyPage() {
               {view.assigned_team && <Badge tone="cyan">Team: {view.assigned_team}</Badge>}
             </div>
             <p className="whitespace-pre-wrap text-ct-text">{view.description}</p>
+            {view.tracking && view.tracking.length > 0 && (
+              <div className="rounded-xl border border-ct-border bg-ct-soft p-3.5">
+                <TrackingSteps steps={view.tracking} />
+              </div>
+            )}
+            {view.latitude === null && view.status !== "rejected" && view.status !== "resolved" && (
+              <PendingLocationFix
+                incidentId={view.id}
+                onSaved={(msg) => {
+                  toast("ok", msg);
+                  setView(null);
+                  if (user) mine.reload();
+                }}
+                onError={(m) => toast("err", m)}
+              />
+            )}
             <p className="font-mono text-xs text-ct-muted tabular-nums">
-              {view.latitude.toFixed(5)}, {view.longitude.toFixed(5)}
+              {formatCoords(view.latitude, view.longitude, 5)}
               {view.accuracy_m ? ` · ±${Math.round(view.accuracy_m)} m` : ""} · {view.location_source}
             </p>
             {view.admin_note && (

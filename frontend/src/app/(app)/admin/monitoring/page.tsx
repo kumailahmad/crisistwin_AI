@@ -1,4 +1,5 @@
 "use client";
+import { formatCoords } from "@/lib/utils/location";
 import { IncidentTypeLabel } from "@/components/incidents/IncidentTypeIcon";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -152,7 +153,7 @@ export default function AdminMonitoringPage() {
                   </p>
                   <p className="line-clamp-2 text-slate-400">{i.description}</p>
                   <p className="flex items-center gap-1 text-[11px] text-slate-500">
-                    <MapPin className="h-3 w-3" /> {i.district_name ?? `${i.latitude.toFixed(3)}, ${i.longitude.toFixed(3)}`} · {fmtDate(i.created_at)}
+                    <MapPin className="h-3 w-3" /> {i.district_name ?? formatCoords(i.latitude, i.longitude, 3)} · {fmtDate(i.created_at)}
                   </p>
                 </li>
               ))}

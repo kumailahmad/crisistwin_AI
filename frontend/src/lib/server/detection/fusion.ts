@@ -69,12 +69,20 @@ export function fuseEvidence(input: FusionInput): FusedAssessment {
 
   facts.push({ field: "category", value: input.reportedType, status: input.adminVerified ? "confirmed" : "unverified", source: "reporter" });
   facts.push({ field: "severity", value: input.reportedSeverity, status: input.adminVerified ? "confirmed" : "unverified", source: "reporter" });
-  facts.push({
-    field: "coordinates",
-    value: `${input.location.latitude.toFixed(5)}, ${input.location.longitude.toFixed(5)}`,
-    status: "unverified",
-    source: `reporter (${input.location.coordinates_source})`,
-  });
+  const { latitude, longitude } = input.location;
+  if (latitude !== null && longitude !== null) {
+    facts.push({
+      field: "coordinates",
+      value: `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+      status: "unverified",
+      source: `reporter (${input.location.coordinates_source})`,
+    });
+  } else {
+    facts.push({ field: "coordinates", value: "LOCATION_PENDING", status: "unverified", source: "no coordinates submitted" });
+    for (const name of input.location.text_mentions_known_district) {
+      facts.push({ field: "district_mentioned", value: name, status: "unverified", source: "report text (not confirmed by coordinates)" });
+    }
+  }
   if (input.location.district_name) {
     facts.push({
       field: "district",

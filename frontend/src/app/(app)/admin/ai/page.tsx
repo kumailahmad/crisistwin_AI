@@ -18,6 +18,7 @@ import {
 } from "@/components/ui";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { admin } from "@/lib/services";
+import { AiProcessingPanel } from "@/components/admin/AiProcessingPanel";
 import type { AiConfig, AiEngineProviderStatus, AiEngineTestResult, AiProviderId } from "@/lib/types";
 
 const PROVIDER_NAME: Record<AiProviderId, string> = {
@@ -251,6 +252,7 @@ export default function AdminAiPage() {
         </Card>
 
         <div className="min-w-0 space-y-6">
+          <AiProcessingPanel />
           <Card>
             <CardHeader title="Model performance" subtitle={engine?.note} />
             {!engine?.metrics.length ? (

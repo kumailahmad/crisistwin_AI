@@ -9,6 +9,17 @@ function mergeByIdNewestFirst<T extends { id: number }>(remote: T[], local: T[],
   return limit && merged.length > limit ? merged.slice(0, limit) : merged;
 }
 
+/** A job is only ever advanced, so the copy with the longer history is the newer one. */
+function mergeJobs(remote: Store["aiJobs"], local: Store["aiJobs"]): Store["aiJobs"] {
+  const byId = new Map<number, Store["aiJobs"][number]>();
+  for (const j of remote) byId.set(j.id, j);
+  for (const j of local) {
+    const prev = byId.get(j.id);
+    if (!prev || j.history.length >= prev.history.length) byId.set(j.id, j);
+  }
+  return Array.from(byId.values()).sort((a, b) => b.id - a.id);
+}
+
 function mergeIncidents(remote: StoredIncident[], local: StoredIncident[]): StoredIncident[] {
   const byId = new Map<number, StoredIncident>();
   for (const inc of remote) byId.set(inc.id, inc);
@@ -138,6 +149,10 @@ export function mergeStoreStates(
       mergeAll || dirty.has("agent")
         ? mergeByIdNewestFirst(remote.agentExecutionLogs, local.agentExecutionLogs, 300)
         : remote.agentExecutionLogs,
+    aiJobs:
+      mergeAll || dirty.has("jobs")
+        ? mergeJobs(remote.aiJobs ?? [], local.aiJobs ?? [])
+        : remote.aiJobs ?? [],
     nextId: maxNextId,
   };
 }

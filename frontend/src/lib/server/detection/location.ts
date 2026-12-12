@@ -12,14 +12,15 @@ export interface NearbyCandidate {
   code: string;
   type: IncidentType;
   status: IncidentStatus;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   created_at: string;
 }
 
 export interface LocationInput {
-  latitude: number;
-  longitude: number;
+  /** Null when the reporter gave no coordinates. Nothing is guessed in that case. */
+  latitude: number | null;
+  longitude: number | null;
   accuracyM?: number | null;
   /** How the coordinates were obtained on the device. */
   source?: string | null;
@@ -39,8 +40,10 @@ export interface NearbyIncident {
 }
 
 export interface LocationAssessment {
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
+  /** True when no coordinates were submitted: LOCATION_PENDING until someone supplies them. */
+  location_pending: boolean;
   coordinates_source: string;
   accuracy_m: number | null;
   inside_balochistan: boolean;
@@ -78,13 +81,18 @@ export function assessLocation(
   const reportTime = opts.reportTime ?? new Date();
   const conflicts: string[] = [];
 
-  const inside = inBalochistan(input.latitude, input.longitude);
+  const lat = input.latitude;
+  const lon = input.longitude;
+  const pending = lat === null || lon === null;
+  const inside = !pending && inBalochistan(lat, lon);
   let districtId: number | null = null;
   let districtName: string | null = null;
   let method: LocationAssessment["district_method"] = "none";
 
-  if (inside) {
-    const hit = districts.find((d) => d.geometry && pointInGeometry(input.latitude, input.longitude, d.geometry));
+  if (pending) {
+    // No coordinates: leave the district unresolved rather than guessing from text.
+  } else if (inside) {
+    const hit = districts.find((d) => d.geometry && pointInGeometry(lat, lon, d.geometry));
     if (hit) {
       districtId = hit.id;
       districtName = hit.name;
@@ -118,7 +126,8 @@ export function assessLocation(
 
   const nearby: NearbyIncident[] = [];
   for (const c of candidates) {
-    const km = kmBetween(input.latitude, input.longitude, c.latitude, c.longitude);
+    if (pending || c.latitude === null || c.longitude === null) continue;
+    const km = kmBetween(lat, lon, c.latitude, c.longitude);
     const hours = Math.abs(reportTime.getTime() - new Date(c.created_at).getTime()) / 3_600_000;
     if (km <= nearbyKm && hours <= windowHours) {
       nearby.push({
@@ -134,8 +143,9 @@ export function assessLocation(
   nearby.sort((a, b) => a.distance_km - b.distance_km);
 
   return {
-    latitude: input.latitude,
-    longitude: input.longitude,
+    latitude: lat,
+    longitude: lon,
+    location_pending: pending,
     coordinates_source: input.source || "unspecified",
     accuracy_m: input.accuracyM ?? null,
     inside_balochistan: inside,

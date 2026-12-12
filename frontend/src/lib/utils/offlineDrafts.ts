@@ -5,10 +5,10 @@ export interface OfflineIncidentDraft {
   type: IncidentType;
   severity: IncidentSeverity;
   description: string;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   accuracy_m: number | null;
-  location_source: "gps" | "map_pin" | "search" | "manual";
+  location_source: "gps" | "map_pin" | "search" | "manual" | "none";
   place_text?: string;
   contact_phone?: string;
   people_affected?: number | null;
@@ -28,8 +28,8 @@ export function parseDrafts(raw: string | null): OfflineIncidentDraft[] {
         Boolean(x) &&
         typeof x.local_id === "string" &&
         typeof x.description === "string" &&
-        typeof x.latitude === "number" &&
-        typeof x.longitude === "number" &&
+        (typeof x.latitude === "number" || x.latitude === null) &&
+        (typeof x.longitude === "number" || x.longitude === null) &&
         x.sync_state === "local_draft_unsubmitted"
     );
   } catch {
@@ -41,10 +41,10 @@ export function createOfflineDraft(input: {
   type: IncidentType;
   severity: IncidentSeverity;
   description: string;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   accuracy_m?: number | null;
-  location_source: "gps" | "map_pin" | "search" | "manual";
+  location_source: "gps" | "map_pin" | "search" | "manual" | "none";
   place_text?: string;
   contact_phone?: string;
   people_affected?: number | null;

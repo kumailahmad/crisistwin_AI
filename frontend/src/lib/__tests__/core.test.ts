@@ -31,7 +31,7 @@ import {
   stripExifMetadata,
 } from "../server/imageSecurity";
 import { cachedPublicJson, invalidateCache, noStoreJson } from "../server/responseCache";
-import { recoverStalePendingIncidents } from "../server/routingAgent";
+import { recoverStalePendingIncidents } from "../server/incidentJobs";
 import { computeIncidentEvidenceStatus, getStore, type Store, type StoredMedia } from "../server/store";
 import { hasSubstantialUserData, mergeStoreStates, shouldAbortOverwriteEmptyFallback } from "../server/storeMerge";
 import { NextRequest } from "next/server";

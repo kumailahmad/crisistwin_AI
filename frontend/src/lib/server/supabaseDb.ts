@@ -21,6 +21,7 @@ export type SyncScope =
   | "datasets"
   | "districts"
   | "aiLogs"
+  | "jobs"
   | "settings";
 
 export interface DbStatus {
@@ -32,7 +33,7 @@ export interface DbStatus {
   updatedAt?: string | null;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const g = globalThis as unknown as {
   __ctPgPool?: Pool | null;
@@ -269,6 +270,7 @@ async function ensureSchema(pool: Pool): Promise<void> {
           AND to_regclass('public.ct_risk_assessments') IS NOT NULL
           AND to_regclass('public.ct_simulations') IS NOT NULL
           AND to_regclass('public.ct_ai_logs') IS NOT NULL
+          AND to_regclass('public.ct_ai_jobs') IS NOT NULL
           AND EXISTS (
             SELECT 1 FROM information_schema.columns
             WHERE table_schema = 'public' AND table_name = 'ct_app_state' AND column_name = 'version'
@@ -314,8 +316,8 @@ async function ensureSchema(pool: Pool): Promise<void> {
       workflow_status TEXT,
       assigned_department_id INTEGER,
       description TEXT NOT NULL,
-      latitude DOUBLE PRECISION NOT NULL,
-      longitude DOUBLE PRECISION NOT NULL,
+      latitude DOUBLE PRECISION,
+      longitude DOUBLE PRECISION,
       district_id INTEGER,
       district_name TEXT,
       reporter_type TEXT,
@@ -635,6 +637,29 @@ async function ensureSchema(pool: Pool): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_ct_ai_logs_created ON ct_ai_logs(created_at DESC);
 
+    ALTER TABLE ct_incidents ALTER COLUMN latitude DROP NOT NULL;
+    ALTER TABLE ct_incidents ALTER COLUMN longitude DROP NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS ct_ai_jobs (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL,
+      incident_id INTEGER NOT NULL,
+      incident_code TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL CHECK (status IN ('queued','processing','retrying','completed','failed')),
+      attempts INTEGER NOT NULL,
+      max_attempts INTEGER NOT NULL,
+      next_run_at TIMESTAMPTZ NOT NULL,
+      locked_at TIMESTAMPTZ,
+      last_error TEXT,
+      history JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL,
+      completed_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS idx_ct_ai_jobs_status_due ON ct_ai_jobs(status, next_run_at);
+    CREATE INDEX IF NOT EXISTS idx_ct_ai_jobs_incident ON ct_ai_jobs(incident_id);
+
     CREATE INDEX IF NOT EXISTS idx_ct_users_role_active ON ct_users(role, is_active);
     CREATE INDEX IF NOT EXISTS idx_ct_users_dept ON ct_users(department_id);
     CREATE INDEX IF NOT EXISTS idx_ct_incidents_status_dist_created ON ct_incidents(status, district_id, created_at DESC);
@@ -661,6 +686,7 @@ async function ensureSchema(pool: Pool): Promise<void> {
     ALTER TABLE ct_risk_assessments ENABLE ROW LEVEL SECURITY;
     ALTER TABLE ct_simulations ENABLE ROW LEVEL SECURITY;
     ALTER TABLE ct_ai_logs ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE ct_ai_jobs ENABLE ROW LEVEL SECURITY;
     ALTER TABLE departments ENABLE ROW LEVEL SECURITY;
     ALTER TABLE department_districts ENABLE ROW LEVEL SECURITY;
     ALTER TABLE department_contacts ENABLE ROW LEVEL SECURITY;
@@ -980,6 +1006,7 @@ export async function saveStoreToDatabase(
       if (syncAll || dirty.has("assessments")) await syncAssessmentsTable(client, storeToPersist.assessments);
       if (syncAll || dirty.has("simulations")) await syncSimulationsTable(client, storeToPersist.simulations);
       if (syncAll || dirty.has("aiLogs")) await syncAiLogsTable(client, storeToPersist.aiLogs);
+      if (syncAll || dirty.has("jobs")) await syncAiJobsTable(client, storeToPersist.aiJobs ?? []);
       if (syncAll || dirty.has("departments")) await syncDepartmentsTables(client, storeToPersist.departments);
       if (syncAll || dirty.has("incidents")) await syncIncidentsTable(client, storeToPersist.incidents);
       if (syncAll || dirty.has("routingRules")) await syncRoutingRulesTable(client, storeToPersist.routingRules);
@@ -1798,6 +1825,48 @@ async function syncAiLogsTable(client: Queryable, aiLogs: Store["aiLogs"]) {
       recent.map((l) => l.reply_chars),
       recent.map((l) => l.error_message),
       recent.map((l) => l.created_at),
+    ]
+  );
+}
+
+async function syncAiJobsTable(client: Queryable, jobs: Store["aiJobs"]) {
+  const ids = jobs.map((j) => j.id);
+  if (ids.length === 0) {
+    await client.query("DELETE FROM ct_ai_jobs");
+    return;
+  }
+  await client.query("DELETE FROM ct_ai_jobs WHERE NOT (id = ANY($1::int[]))", [ids]);
+  await client.query(
+    `INSERT INTO ct_ai_jobs (id, kind, incident_id, incident_code, idempotency_key, status, attempts, max_attempts, next_run_at, locked_at, last_error, history, created_at, updated_at, completed_at)
+     SELECT id, kind, incident_id, incident_code, idempotency_key, status, attempts, max_attempts, next_run_at, locked_at, last_error, history::jsonb, created_at, updated_at, completed_at
+     FROM unnest($1::int[], $2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::int[], $8::int[], $9::timestamptz[], $10::timestamptz[], $11::text[], $12::text[], $13::timestamptz[], $14::timestamptz[], $15::timestamptz[])
+       AS t(id, kind, incident_id, incident_code, idempotency_key, status, attempts, max_attempts, next_run_at, locked_at, last_error, history, created_at, updated_at, completed_at)
+     ON CONFLICT (id) DO UPDATE SET
+       status = EXCLUDED.status,
+       attempts = EXCLUDED.attempts,
+       max_attempts = EXCLUDED.max_attempts,
+       next_run_at = EXCLUDED.next_run_at,
+       locked_at = EXCLUDED.locked_at,
+       last_error = EXCLUDED.last_error,
+       history = EXCLUDED.history,
+       updated_at = EXCLUDED.updated_at,
+       completed_at = EXCLUDED.completed_at`,
+    [
+      ids,
+      jobs.map((j) => j.kind),
+      jobs.map((j) => j.incident_id),
+      jobs.map((j) => j.incident_code),
+      jobs.map((j) => j.idempotency_key),
+      jobs.map((j) => j.status),
+      jobs.map((j) => j.attempts),
+      jobs.map((j) => j.max_attempts),
+      jobs.map((j) => j.next_run_at),
+      jobs.map((j) => j.locked_at),
+      jobs.map((j) => j.last_error),
+      jobs.map((j) => JSON.stringify(j.history)),
+      jobs.map((j) => j.created_at),
+      jobs.map((j) => j.updated_at),
+      jobs.map((j) => j.completed_at),
     ]
   );
 }

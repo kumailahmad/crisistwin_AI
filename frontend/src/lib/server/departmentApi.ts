@@ -6,12 +6,12 @@ import { evaluateRoutingRules } from "./routingEngine";
 import {
   dispatchDepartmentNotifications,
   integrationToPublic,
-  recoverStalePendingIncidents,
   retryNotificationLog,
   runEscalationCheck,
   runIncidentIntelligencePipeline,
   testNotificationIntegration,
 } from "./routingAgent";
+import { recoverStalePendingIncidents } from "./incidentJobs";
 import { invalidateCache } from "./responseCache";
 import { addAudit, notifyAdmins, pushNotification, type Store, type StoredIncident, type StoredUser } from "./store";
 import { validateHttpsExternalUrl } from "./supabaseDb";

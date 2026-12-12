@@ -404,8 +404,9 @@ export interface Incident {
   type: IncidentType;
   severity: IncidentSeverity;
   description: string;
-  latitude: number;
-  longitude: number;
+  /** Null when the reporter gave no coordinates (location_status "pending"). */
+  latitude: number | null;
+  longitude: number | null;
   place_text: string | null;
   district_id: number | null;
   district_name: string | null;
@@ -413,6 +414,11 @@ export interface Incident {
   created_at: string;
   observed_at: string | null;
   photo_count: number;
+  location_status?: LocationStatus;
+  verification_state?: VerificationState;
+  routing_recommendation?: RoutingRecommendation | null;
+  ai_job_status?: AiJobStatus | null;
+  tracking?: TrackingStep[];
   evidence_status?: "none" | "verified" | "requires_review" | "pending_review" | "rejected";
   accuracy_m?: number | null;
   location_source?: string;
@@ -444,6 +450,8 @@ export interface Incident {
 
 export interface TrackedIncident {
   code: string;
+  tracking?: TrackingStep[];
+  location_status?: LocationStatus;
   type: IncidentType;
   severity: IncidentSeverity;
   status: IncidentStatus;
@@ -812,6 +820,7 @@ export interface IncidentAiAssessment {
     inside_balochistan: boolean;
     accuracy_m: number | null;
     coordinates_source: string;
+    location_pending?: boolean;
   };
   text: {
     summary: string;
@@ -835,4 +844,52 @@ export interface IncidentAiAssessment {
   }[];
   errors: string[];
   analyzed_at: string;
+}
+
+export type AiJobStatus = "queued" | "processing" | "retrying" | "completed" | "failed";
+
+export interface AiJob {
+  id: number;
+  kind: "incident_analysis";
+  incident_id: number;
+  incident_code: string;
+  idempotency_key: string;
+  status: AiJobStatus;
+  attempts: number;
+  max_attempts: number;
+  next_run_at: string;
+  locked_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  history: { status: AiJobStatus; at: string; note: string | null }[];
+}
+
+/** Where an incident's coordinates came from. "pending" means no coordinates were given. */
+export type LocationStatus = "gps" | "map_pin" | "search" | "manual" | "corrected" | "pending";
+
+/** Verification state shown to admins: AI output is never treated as verified by itself. */
+export type VerificationState = "unverified" | "ai_analyzed" | "info_requested" | "verified" | "rejected";
+
+/** Department suggested by the deterministic routing rules. Not dispatched until approved. */
+export interface RoutingRecommendation {
+  department_id: number | null;
+  department_name: string | null;
+  backup_department_id: number | null;
+  rule_id: number | null;
+  rule_name: string | null;
+  priority: string | null;
+  basis: "ai_classification" | "reporter_classification";
+  reasons: string[];
+  evaluated_at: string;
+}
+
+export type TrackingStepState = "done" | "current" | "pending" | "attention" | "skipped";
+
+export interface TrackingStep {
+  key: "received" | "ai_analysis" | "location" | "verification" | "department";
+  label: string;
+  state: TrackingStepState;
+  detail: string;
 }
