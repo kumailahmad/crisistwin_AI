@@ -22,6 +22,9 @@ import {
   loggedInHintCookieConfig,
   sessionCookieConfig,
   trackRateOk,
+  generateGuestPin,
+  trackCodeLocked,
+  recordTrackCodeFailure,
   verifyMutationOrigin,
   verifyOpaqueSecret,
   verifyPassword,
@@ -38,6 +41,7 @@ import {
   getStoreAsync,
   invalidateStoreCache,
   newIncidentCode,
+  normalizeTrackCode,
   notifyAdmins,
   notifyPublishedAlert,
   pushNotification,
@@ -1659,17 +1663,21 @@ async function handleInner(
     }
     const body = await readJson<{ code?: string; verification_code?: string }>(req);
     if (body instanceof NextResponse) return body;
-    const code = (body.code ?? "").trim().toUpperCase();
-    const pin = (body.verification_code ?? "").trim().toUpperCase();
-    if (!code) return err(422, "Reference ID is required");
+    const code = normalizeTrackCode(body.code ?? "");
+    const pin = (body.verification_code ?? "").trim().toUpperCase().replace(/\s+/g, "");
+    if (!code) return err(422, "Tracking number is required");
+    if (trackCodeLocked(code)) {
+      return err(429, "Too many wrong PINs for this tracking number. Please try again in an hour.");
+    }
 
-    const inc = store.incidents.find((i) => i.code.toUpperCase() === code);
+    const inc = store.incidents.find((i) => normalizeTrackCode(i.code) === code);
     const maybeUser = getOptionalUser(req, store);
     const isOwner = Boolean(maybeUser && inc && (inc.user_id === maybeUser.id || maybeUser.role === "admin"));
     const pinValid = Boolean(inc?.guest_secret_hash && pin && verifyOpaqueSecret(pin, inc.guest_secret_hash));
 
     if (!inc || (!isOwner && !pinValid)) {
-      return err(404, "No report matched that Reference ID and Verification PIN");
+      recordTrackCodeFailure(code);
+      return err(404, "No report matched that tracking number and PIN");
     }
 
     const district = inc.district_id ? store.districts.find((d) => d.id === inc.district_id) : null;
@@ -2039,7 +2047,7 @@ async function handleInner(
 
       const incId = store.nextId.incident++;
       const nowIso = new Date().toISOString();
-      const guestTrackingCode = !u ? generateGuestVerificationCode(8) : undefined;
+      const guestTrackingCode = !u ? generateGuestPin(4) : undefined;
       const reporterType: StoredIncident["reporter_type"] = u ? (u.role === "admin" ? "admin" : "citizen") : "guest";
       const mediaBlobs: StoredMedia[] = processed.map((m) => ({ ...m, id: store.nextId.media++, incident_id: incId }));
       const evidenceStatus = computeIncidentEvidenceStatus(mediaBlobs);

@@ -3,7 +3,7 @@ import { pageSeo } from "@/lib/seo";
 
 export const metadata: Metadata = pageSeo({
   title: "Track My Report",
-  description: "Look up your submitted emergency report status using your Reference ID and PIN.",
+  description: "Look up your submitted emergency report status using your tracking number and PIN.",
   path: "/reports",
   noIndex: true,
 });

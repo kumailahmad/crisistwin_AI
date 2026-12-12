@@ -65,7 +65,7 @@ export default function NotificationsPage() {
           <EmptyState
             icon={<Bell className="h-5 w-5" />}
             title="Account required for personal alert inbox"
-            text="As a guest, you can still read all live emergency warnings on Public Alerts and track submitted reports with your Reference ID and Verification PIN."
+            text="As a guest, you can still read all live emergency warnings on Public Alerts and track submitted reports with your tracking number and PIN."
             action={
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <Link href="/alerts" className={buttonClasses({ size: "sm", variant: "navy" })}>

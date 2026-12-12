@@ -242,7 +242,7 @@ export function AboutContent({ districts }: { districts: District[] }) {
       icon: Siren,
       content: (
         <ol className="space-y-2 text-sm text-ct-secondary">
-          <li><strong className="text-ct-text">1. Submitted:</strong> Citizen or guest files report and receives unique Reference ID (plus one-time Verification PIN for guests).</li>
+          <li><strong className="text-ct-text">1. Submitted:</strong> Citizen or guest files report and receives a short 5-character tracking number (plus a 4-digit PIN for guests).</li>
           <li><strong className="text-ct-text">2. Under Review:</strong> Coordinator checks GPS pin, attached photos, and duplicate proximity.</li>
           <li><strong className="text-ct-text">3. Verified &amp; Response Assigned:</strong> Confirmed incidents update live tracking and notify relevant response teams.</li>
           <li><strong className="text-ct-text">4. Resolved:</strong> Status updates in immutable verification history for full accountability.</li>

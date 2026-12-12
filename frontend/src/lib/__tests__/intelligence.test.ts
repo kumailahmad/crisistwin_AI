@@ -228,3 +228,33 @@ test("engine: a stream that opens but yields nothing falls back to the next prov
   for await (const chunk of out.stream) text += chunk;
   assert.equal(text, "answer from gemini");
 });
+
+test("Groq gpt-oss (reasoning model): low effort, no reasoning text, extra token room; clear error when budget runs out", async () => {
+  let body: Record<string, unknown> = {};
+  const fetchOk = (async (_url: string, init?: RequestInit) => {
+    body = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "Move to higher ground." }, finish_reason: "stop" }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const groq = new OpenAiCompatibleAdapter("groq", "https://api.groq.com/openai/v1", "gsk_test", fetchOk);
+  const out = await groq.generate(
+    { purpose: "assistant", messages: [{ role: "user", content: "flood?" }], maxOutputTokens: 750 },
+    { model: "openai/gpt-oss-120b", timeoutMs: 1000, maxRetries: 0 }
+  );
+  assert.equal(out.text, "Move to higher ground.");
+  assert.equal(body.reasoning_effort, "low");
+  assert.equal(body.include_reasoning, false);
+  assert.ok((body.max_tokens as number) > 750);
+
+  // Non-reasoning model keeps the plain request.
+  await groq.generate({ purpose: "assistant", messages: [{ role: "user", content: "hi" }], maxOutputTokens: 300 }, { model: "llama-x", timeoutMs: 1000, maxRetries: 0 });
+  assert.equal(body.max_tokens, 300);
+  assert.equal(body.reasoning_effort, undefined);
+
+  const fetchLen = (async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "length" }] }), { status: 200 })) as unknown as typeof fetch;
+  const starved = new OpenAiCompatibleAdapter("groq", "https://api.groq.com/openai/v1", "gsk_test", fetchLen);
+  await assert.rejects(
+    () => starved.generate({ purpose: "assistant", messages: [{ role: "user", content: "x" }] }, { model: "openai/gpt-oss-120b", timeoutMs: 1000, maxRetries: 0 }),
+    /token budget/
+  );
+});

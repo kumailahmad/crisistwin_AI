@@ -9,6 +9,7 @@ import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
 import { live } from "@/lib/services";
 import { STATIC_DISTRICTS, STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
 import { WeatherIcon } from "@/components/live/weatherUi";
+import { useT } from "@/lib/i18n/LanguageContext";
 
 // Projection box for the province silhouette (lon/lat → SVG units).
 const BOX = { minLon: 60.8, maxLon: 70.4, minLat: 24.6, maxLat: 32.2 };
@@ -82,6 +83,7 @@ function ProvinceArt() {
 
 export function WelcomeHero() {
   const { user } = useAuth();
+  const { t, lang } = useT();
   const [hour, setHour] = useState<number | null>(null);
   const [clock, setClock] = useState("");
   useEffect(() => {
@@ -114,10 +116,10 @@ export function WelcomeHero() {
   const overviewQ = useAsync(() => live.overview().catch(() => null), [], "live-overview", { ttlMs: 60_000 });
 
   const place = useMemo(() => {
-    if (hasGps && hereQ.data) return { name: hereQ.data.place.district ?? "Your area", w: hereQ.data.data };
+    if (hasGps && hereQ.data) return { name: hereQ.data.place.district ?? t("Your area"), w: hereQ.data.data };
     if (chosen && allQ.data) return { name: chosen.name, w: allQ.data.data.districts.find((d) => d.district === chosen.name) ?? null };
     return null;
-  }, [hasGps, hereQ.data, chosen, allQ.data]);
+  }, [hasGps, hereQ.data, chosen, allQ.data, t]);
 
   const firstName = user?.full_name?.trim().split(/\s+/)[0];
   const ov = overviewQ.data;
@@ -130,20 +132,20 @@ export function WelcomeHero() {
       ) : (
         <Radar className="h-7 w-7 text-cyan-300" aria-hidden />
       ),
-      value: place?.w ? (place.w.temperature_c === null ? "–" : `${Math.round(place.w.temperature_c)}°`) : "Live",
-      label: place?.w ? `${place.name} · ${place.w.condition}` : "Weather for your place",
+      value: place?.w ? (place.w.temperature_c === null ? "–" : `${Math.round(place.w.temperature_c)}°`) : t("Live"),
+      label: place?.w ? `${place.name} · ${t(place.w.condition)}` : t("Weather for your place"),
     },
     {
       href: "/alerts",
       icon: <ShieldAlert className="h-7 w-7 text-red-300" aria-hidden />,
       value: ov ? String(ov.active_alerts) : "–",
-      label: "Active official alerts",
+      label: t("Active official alerts"),
     },
     {
       href: "/map",
       icon: <Activity className="h-7 w-7 text-cyan-300" aria-hidden />,
       value: ov ? String(ov.verified_reports_7d) : "–",
-      label: "Verified reports, 7 days",
+      label: t("Verified reports, 7 days"),
     },
   ];
 
@@ -162,39 +164,39 @@ export function WelcomeHero() {
             <Sparkles className="h-3.5 w-3.5" aria-hidden /> CrisisTwin AI · Balochistan
             {clock && (
               <span className="rounded-full bg-white/10 px-2 py-0.5 font-medium normal-case tracking-normal text-white/80">
-                Quetta {clock}
+                {t("Quetta")} {clock}
               </span>
             )}
           </p>
           <h1 id="welcome-heading" className="mt-3 text-[1.75rem] font-extrabold leading-[1.12] tracking-tight sm:text-4xl xl:text-[2.6rem]">
-            {hour === null ? "Welcome" : greeting(hour)}
+            {hour === null ? t("Welcome") : t(greeting(hour))}
             {firstName ? `, ${firstName}` : ""}
-            <span className="block bg-gradient-to-r from-cyan-300 via-sky-300 to-indigo-300 bg-clip-text text-transparent">
-              Khush aamdeed
+            <span className="block bg-gradient-to-r from-cyan-300 via-sky-300 to-indigo-300 bg-clip-text pb-1 text-transparent">
+              {lang === "ur" ? "خوش آمدید" : "Khush aamdeed"}
             </span>
           </h1>
-          <p className="mt-3 max-w-lg text-[13px] leading-relaxed text-slate-300 sm:text-[15px]">
-            Live weather where you are, earthquakes and verified alerts, and a fast way to report an emergency to the right department.
+          <p className="mt-3 max-w-lg text-sm leading-relaxed text-slate-200 sm:text-base">
+            {t("Weather, alerts and help for Balochistan. In danger? Press the red button.")}
           </p>
           <div className="mt-5 flex flex-wrap gap-2.5">
             <Link
               href="/report"
-              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#DC454D] px-5 text-sm font-bold text-white shadow-lg shadow-red-900/30 transition hover:-translate-y-0.5 hover:bg-[#c53a42]"
+              className="inline-flex min-h-[52px] items-center gap-2 rounded-xl bg-[#DC454D] px-6 text-base font-bold text-white shadow-lg shadow-red-900/30 transition hover:-translate-y-0.5 hover:bg-[#c53a42]"
             >
-              <Megaphone className="h-4 w-4" aria-hidden /> Report an emergency
+              <Megaphone className="h-5 w-5" aria-hidden /> {t("Report an emergency")}
             </Link>
             <Link
               href="/live"
-              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-white/10 px-5 text-sm font-semibold text-white ring-1 ring-white/20 backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/20"
+              className="inline-flex min-h-[52px] items-center gap-2 rounded-xl bg-white/10 px-5 text-base font-semibold text-white ring-1 ring-white/20 backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/20"
             >
-              <Radar className="h-4 w-4" aria-hidden /> Live 3D map
-              <ArrowRight className="h-4 w-4" aria-hidden />
+              <Radar className="h-5 w-5" aria-hidden /> {t("Live 3D map")}
+              <ArrowRight className="h-4 w-4 rtl:rotate-180" aria-hidden />
             </Link>
             <a
               href="tel:1122"
-              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-white/85 underline-offset-4 hover:underline"
+              className="inline-flex min-h-[52px] items-center gap-2 rounded-xl px-3 text-base font-semibold text-white/85 underline-offset-4 hover:underline"
             >
-              <Phone className="h-4 w-4" aria-hidden /> Rescue 1122
+              <Phone className="h-5 w-5" aria-hidden /> {t("Rescue 1122")}
             </a>
           </div>
         </div>
@@ -204,18 +206,18 @@ export function WelcomeHero() {
       </div>
 
       <div className="grid grid-cols-1 gap-px border-t border-white/10 bg-white/10 sm:grid-cols-3">
-        {tiles.map((t) => (
+        {tiles.map((tile) => (
           <Link
-            key={t.href}
-            href={t.href}
+            key={tile.href}
+            href={tile.href}
             className="group flex items-center gap-3 bg-[#07101f]/80 px-5 py-3.5 backdrop-blur transition hover:bg-white/[0.06]"
           >
-            <span className="shrink-0">{t.icon}</span>
+            <span className="shrink-0">{tile.icon}</span>
             <span className="min-w-0 flex-1">
-              <span className="block text-xl font-extrabold leading-none tabular-nums">{t.value}</span>
-              <span className="mt-1 block truncate text-xs text-white/70">{t.label}</span>
+              <span className="block text-xl font-extrabold leading-none tabular-nums">{tile.value}</span>
+              <span className="mt-1 block truncate text-xs text-white/70">{tile.label}</span>
             </span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-white/40 transition group-hover:translate-x-0.5 group-hover:text-white/80" aria-hidden />
+            <ArrowRight className="h-4 w-4 shrink-0 text-white/40 transition group-hover:translate-x-0.5 group-hover:text-white/80 rtl:rotate-180" aria-hidden />
           </Link>
         ))}
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { Activity, Droplets, Globe2, LocateFixed, MapPin, ShieldAlert, Wind } from "lucide-react";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { Badge, Button, Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { DistrictWeather } from "@/lib/server/live/weather";
@@ -48,9 +49,10 @@ export function MyPlaceCard({
   onPickDistrict: (id: number) => void;
 }) {
   const w = weather;
+  const { t } = useT();
   return (
     <section
-      aria-label={`Live conditions in ${placeName}`}
+      aria-label={placeName}
       className={cn(
         "relative overflow-hidden rounded-3xl bg-gradient-to-br p-5 text-white shadow-xl sm:p-6",
         skyGradient(w?.weather_code ?? null, w?.is_day ?? null)
@@ -75,7 +77,7 @@ export function MyPlaceCard({
               disabled={locating}
               className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1.5 text-xs font-semibold backdrop-blur transition hover:bg-white/30 disabled:opacity-60"
             >
-              <LocateFixed className="h-3.5 w-3.5" aria-hidden /> {locating ? "Locating…" : "Use my location"}
+              <LocateFixed className="h-3.5 w-3.5" aria-hidden /> {locating ? t("Locating…") : t("Use my location")}
             </button>
           )}
           <button
@@ -83,7 +85,7 @@ export function MyPlaceCard({
             onClick={onShowAll}
             className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-slate-900 shadow transition hover:bg-white/90"
           >
-            <Globe2 className="h-3.5 w-3.5" aria-hidden /> All Balochistan
+            <Globe2 className="h-3.5 w-3.5" aria-hidden /> {t("All Balochistan")}
           </button>
         </div>
       </div>
@@ -101,8 +103,8 @@ export function MyPlaceCard({
                 {w.temperature_c === null ? "–" : `${Math.round(w.temperature_c)}°`}
               </p>
               <p className="mt-1 text-sm font-medium text-white/90">
-                {w.condition}
-                {w.feels_like_c !== null ? ` · feels like ${Math.round(w.feels_like_c)}°` : ""}
+                {t(w.condition)}
+                {w.feels_like_c !== null ? ` · ${t("feels like {n}°", { n: Math.round(w.feels_like_c) })}` : ""}
               </p>
             </div>
           </div>
@@ -111,31 +113,31 @@ export function MyPlaceCard({
             <div className="rounded-2xl bg-white/15 p-2.5 backdrop-blur">
               <Droplets className="mx-auto h-4 w-4" aria-hidden />
               <p className="mt-1 text-base font-bold tabular-nums">{w.humidity_pct ?? "–"}%</p>
-              <p className="text-white/75">Humidity</p>
+              <p className="text-white/75">{t("Humidity")}</p>
             </div>
             <div className="rounded-2xl bg-white/15 p-2.5 backdrop-blur">
               <Wind className="mx-auto h-4 w-4" aria-hidden />
               <p className="mt-1 text-base font-bold tabular-nums">{w.wind_kmh === null ? "–" : Math.round(w.wind_kmh)}</p>
-              <p className="text-white/75">km/h wind</p>
+              <p className="text-white/75">{t("km/h wind")}</p>
             </div>
             <div className="rounded-2xl bg-white/15 p-2.5 backdrop-blur">
               <Activity className="mx-auto h-4 w-4" aria-hidden />
               <p className="mt-1 text-base font-bold tabular-nums">{nearby.quakeCount}</p>
-              <p className="text-white/75">quakes ≤300 km</p>
+              <p className="text-white/75">{t("quakes ≤300 km")}</p>
             </div>
           </div>
 
           <div className="relative mt-3 grid grid-cols-3 gap-2">
             {w.daily.map((d, i) => (
               <div key={d.date} className="rounded-2xl bg-black/15 p-2 text-center backdrop-blur">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-white/80">{dayLabel(d.date, i)}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-white/80">{t(dayLabel(d.date, i))}</p>
                 <WeatherIcon code={d.weather_code} className="mx-auto my-1 h-6 w-6" />
                 <p className="text-sm font-bold tabular-nums">
                   {d.temp_max_c === null ? "–" : Math.round(d.temp_max_c)}°{" "}
                   <span className="font-normal text-white/70">{d.temp_min_c === null ? "–" : Math.round(d.temp_min_c)}°</span>
                 </p>
                 <p className="text-[11px] text-white/80">
-                  {d.precipitation_probability_pct !== null ? `${d.precipitation_probability_pct}% rain` : d.precipitation_mm !== null ? `${d.precipitation_mm} mm` : "–"}
+                  {d.precipitation_probability_pct !== null ? t("{n}% rain", { n: d.precipitation_probability_pct }) : d.precipitation_mm !== null ? `${d.precipitation_mm} mm` : "–"}
                 </p>
               </div>
             ))}
@@ -145,27 +147,27 @@ export function MyPlaceCard({
             <ul className="relative mt-3 space-y-1.5 text-xs">
               {nearby.alertInDistrict && (
                 <li className="flex items-center gap-2 rounded-xl bg-red-600/80 px-3 py-2 font-semibold">
-                  <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden /> An official alert is active for this district. Open Alerts for details.
+                  <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden /> {t("An official alert is active for this district. Open Alerts for details.")}
                 </li>
               )}
               {w.watches.map((x, i) => {
                 const m = WATCH_META[x.kind];
                 return (
                   <li key={i} className="flex items-center gap-2 rounded-xl bg-black/25 px-3 py-2">
-                    <Badge tone={m.tone}>{m.label}</Badge>
+                    <Badge tone={m.tone}>{t(m.label)}</Badge>
                     <span>
-                      {dayLabel(x.date, w.daily.findIndex((d) => d.date === x.date))}: {x.detail} (forecast, not an official warning)
+                      {t(dayLabel(x.date, w.daily.findIndex((d) => d.date === x.date)))}: {x.detail} ({t("forecast, not an official warning")})
                     </span>
                   </li>
                 );
               })}
               {nearby.nearestQuake && (
                 <li className="rounded-xl bg-black/25 px-3 py-2">
-                  Nearest recent earthquake: M{nearby.nearestQuake.magnitude ?? "?"}, about {Math.round(nearby.nearestQuake.km)} km away ({nearby.nearestQuake.place}).
+                  {t("Nearest recent earthquake: M{m}, about {km} km away", { m: nearby.nearestQuake.magnitude ?? "?", km: Math.round(nearby.nearestQuake.km) })} ({nearby.nearestQuake.place}).
                 </li>
               )}
               {nearby.reportsNearby > 0 && (
-                <li className="rounded-xl bg-black/25 px-3 py-2">{nearby.reportsNearby} verified report(s) within 50 km.</li>
+                <li className="rounded-xl bg-black/25 px-3 py-2">{t("{n} verified report(s) within 50 km.", { n: nearby.reportsNearby })}</li>
               )}
             </ul>
           )}
@@ -174,14 +176,14 @@ export function MyPlaceCard({
 
       <div className="relative mt-4 flex flex-wrap items-center gap-2 text-[11px] text-white/80">
         <label className="flex items-center gap-1.5">
-          <span>Change place:</span>
+          <span>{t("Change place")}:</span>
           <select
             value={districtId ?? ""}
             onChange={(e) => e.target.value && onPickDistrict(Number(e.target.value))}
             className="rounded-lg border border-white/30 bg-black/25 px-2 py-1 text-xs text-white"
-            aria-label="Choose a district"
+            aria-label={t("Choose a district")}
           >
-            <option value="">District…</option>
+            <option value="">{t("District…")}</option>
             {STATIC_DISTRICTS.map((d) => (
               <option key={d.id} value={d.id} className="text-slate-900">
                 {d.name}
@@ -190,11 +192,11 @@ export function MyPlaceCard({
           </select>
         </label>
         <span className="ml-auto">
-          Weather:{" "}
+          {t("Weather")}:{" "}
           <a href="https://open-meteo.com/" target="_blank" rel="noreferrer" className="underline">
             Open-Meteo
           </a>
-          {usingGps ? " · your location is rounded to ~5 km and not stored" : ""}
+          {usingGps ? ` · ${t("your location is rounded to ~5 km and not stored")}` : ""}
         </span>
       </div>
     </section>
@@ -215,25 +217,25 @@ export function ChoosePlaceCard({
   onPickDistrict: (id: number) => void;
   onShowAll: () => void;
 }) {
+  const { t } = useT();
   return (
     <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b1430] via-[#0f3a5f] to-[#0e7490] p-5 text-white shadow-xl sm:p-6">
       <div className="pointer-events-none absolute -right-10 -top-10 h-48 w-48 rounded-full bg-cyan-300/20 blur-3xl" aria-hidden />
-      <h2 className="relative text-xl font-extrabold sm:text-2xl">Live weather for your place</h2>
+      <h2 className="relative text-xl font-extrabold sm:text-2xl">{t("Live weather for your place")}</h2>
       <p className="relative mt-1 max-w-xl text-sm text-white/80">
-        Allow location to see the weather, nearby earthquakes and alerts where you are. Your position is rounded to about 5 km
-        and is not stored. Or pick your district.
+        {t("Press the button to see weather and alerts where you are. Or pick your district.")}
       </p>
       <div className="relative mt-4 flex flex-wrap items-center gap-2">
         <Button type="button" onClick={onUseGps} disabled={locating} className="bg-white text-slate-900 hover:bg-white/90">
-          <LocateFixed className="h-4 w-4" aria-hidden /> {locating ? "Locating…" : "Use my location"}
+          <LocateFixed className="h-4 w-4" aria-hidden /> {locating ? t("Locating…") : t("Use my location")}
         </Button>
         <select
           defaultValue=""
           onChange={(e) => e.target.value && onPickDistrict(Number(e.target.value))}
           className="h-10 rounded-xl border border-white/30 bg-black/25 px-3 text-sm text-white"
-          aria-label="Choose your district"
+          aria-label={t("Choose your district")}
         >
-          <option value="">Choose district…</option>
+          <option value="">{t("Choose district…")}</option>
           {STATIC_DISTRICTS.map((d) => (
             <option key={d.id} value={d.id} className="text-slate-900">
               {d.name}
@@ -241,7 +243,7 @@ export function ChoosePlaceCard({
           ))}
         </select>
         <button type="button" onClick={onShowAll} className="text-sm font-semibold underline underline-offset-4">
-          Show all Balochistan
+          {t("Show all Balochistan")}
         </button>
       </div>
       {error && <p className="relative mt-3 text-xs text-amber-200">{error}</p>}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { Activity, CloudRain, Languages, RefreshCw, ShieldAlert, Sparkles } from "lucide-react";
 import { Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -20,7 +21,9 @@ const FACT_META: Record<BriefingFact["kind"], { label: string; Icon: typeof Acti
  */
 export function AiBriefingCard({ districtId, districtName }: { districtId: number | null; districtName: string | null }) {
   const q = useAsync(() => alerts.aiBrief(districtId), [districtId], `ai-brief-${districtId ?? "all"}`, { ttlMs: 5 * 60_000 });
-  const [urdu, setUrdu] = useState(false);
+  const { t, lang } = useT();
+  const [urdu, setUrdu] = useState(lang === "ur");
+  useEffect(() => setUrdu(lang === "ur"), [lang]);
   const b = q.data;
 
   return (
@@ -35,10 +38,10 @@ export function AiBriefingCard({ districtId, districtName }: { districtId: numbe
         </span>
         <div className="min-w-0 flex-1">
           <h2 id="ai-brief-heading" className="text-sm font-bold text-ct-text sm:text-base">
-            AI safety briefing · {districtName ?? "All Balochistan"}
+            {t("AI safety briefing")} · {districtName ?? t("All Balochistan")}
           </h2>
           <p className="text-[11px] text-ct-muted">
-            {b?.ai ? `Written by AI (${b.ai.model}) from the facts below` : "Summary of official alerts, forecasts and earthquakes"}
+            {b?.ai ? t("Written by AI ({model}) from the facts below", { model: b.ai.model }) : t("Summary of official alerts, forecasts and earthquakes")}
             {b ? ` · ${new Date(b.generated_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}
           </p>
         </div>
@@ -55,7 +58,7 @@ export function AiBriefingCard({ districtId, districtName }: { districtId: numbe
             type="button"
             onClick={q.reload}
             className="inline-flex items-center gap-1 rounded-lg border border-ct-border px-2.5 py-1.5 text-xs font-semibold text-ct-secondary hover:bg-ct-soft"
-            aria-label="Refresh briefing"
+            aria-label={t("Refresh briefing")}
           >
             <RefreshCw className={cn("h-3.5 w-3.5", q.loading && "animate-spin")} aria-hidden />
           </button>
@@ -72,8 +75,10 @@ export function AiBriefingCard({ districtId, districtName }: { districtId: numbe
           </div>
         ) : (
           <>
-            <p className={cn("text-base font-bold text-ct-text", b.status === "quiet" && "text-emerald-700 dark:text-emerald-300")}>{b.headline}</p>
-            <p dir={urdu ? "rtl" : "ltr"} className={cn("text-sm leading-relaxed text-ct-secondary", urdu && "font-[system-ui] text-base")}>
+            {!urdu && (
+              <p className={cn("text-base font-bold text-ct-text", b.status === "quiet" && "text-emerald-700 dark:text-emerald-300")}>{b.headline}</p>
+            )}
+            <p dir={urdu ? "rtl" : "ltr"} className={cn("text-sm leading-relaxed text-ct-secondary", urdu && "ct-urdu text-base text-ct-text")}>
               {urdu ? b.summary_ur : b.summary_en}
             </p>
             {b.actions.length > 0 && (
@@ -89,7 +94,7 @@ export function AiBriefingCard({ districtId, districtName }: { districtId: numbe
             {b.facts.length > 0 && (
               <details className="group rounded-xl border border-ct-border">
                 <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold text-ct-secondary">
-                  Based on {b.facts.length} fact{b.facts.length === 1 ? "" : "s"} (tap to see sources)
+                  {t("Based on {n} facts (tap to see sources)", { n: b.facts.length })}
                 </summary>
                 <ul className="divide-y divide-ct-border text-xs">
                   {b.facts.map((f) => {
@@ -99,8 +104,8 @@ export function AiBriefingCard({ districtId, districtName }: { districtId: numbe
                         <m.Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", m.cls)} aria-hidden />
                         <span className="text-ct-secondary">
                           <span className="font-semibold text-ct-text">
-                            [{f.id}] {m.label}
-                            {b.cited.includes(f.id) ? " · used" : ""}:
+                            [{f.id}] {t(m.label)}
+                            {b.cited.includes(f.id) ? ` · ${t("used")}` : ""}:
                           </span>{" "}
                           {f.text}
                         </span>
@@ -111,9 +116,9 @@ export function AiBriefingCard({ districtId, districtName }: { districtId: numbe
               </details>
             )}
             {b.sources_missing.length > 0 && (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300">Not covered (source unreachable): {b.sources_missing.join(", ")}.</p>
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">{t("Not covered (source unreachable)")}: {b.sources_missing.join(", ")}.</p>
             )}
-            <p className="text-[11px] text-ct-muted">{b.disclaimer}</p>
+            <p className="text-[11px] text-ct-muted">{t(b.disclaimer)}</p>
           </>
         )}
       </div>
