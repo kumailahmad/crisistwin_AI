@@ -431,6 +431,22 @@ export const live = {
   weather: () => api<LiveFeed<import("@/lib/server/live/weather").WeatherSnapshot>>("/live/weather"),
   earthquakes: () => api<LiveFeed<import("@/lib/server/live/earthquakes").EarthquakeSnapshot>>("/live/earthquakes"),
   overview: () => api<LiveOverview>("/live/overview"),
+  /** Weather for the user's own position. Coordinates are rounded to ~5 km before sending. */
+  here: (lat: number, lon: number) =>
+    api<LiveHere>(`/live/here?lat=${(Math.round(lat * 20) / 20).toFixed(2)}&lon=${(Math.round(lon * 20) / 20).toFixed(2)}`),
+};
+
+export type LiveHere = LiveFeed<import("@/lib/server/live/weather").DistrictWeather> & {
+  place: {
+    lat: number;
+    lon: number;
+    district_id: number | null;
+    district: string | null;
+    in_balochistan: boolean;
+    precision_note: string;
+  };
+  source: string;
+  source_url: string;
 };
 
 export const reports = {

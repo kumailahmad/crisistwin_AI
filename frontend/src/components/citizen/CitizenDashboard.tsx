@@ -9,6 +9,7 @@ import {
   Map as MapIcon,
   Megaphone,
   Phone,
+  Radar,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { useAsync } from "@/lib/hooks";
 import { alerts as alertsApi, incidents as incidentsApi } from "@/lib/services";
 import type { AlertItem } from "@/lib/types";
+import { WelcomeHero } from "./WelcomeHero";
 
 const ALERT_TONE: Record<AlertItem["severity"], "red" | "orange" | "amber" | "blue"> = {
   emergency: "red",
@@ -28,6 +30,7 @@ const ALERT_TONE: Record<AlertItem["severity"], "red" | "orange" | "amber" | "bl
 const QUICK_ACTIONS = [
   { title: "Emergency help", detail: "Hospitals, shelters and helplines", href: "/resources", icon: Hospital },
   { title: "Safety assistant", detail: "English, Urdu and Balochi", href: "/assistant", icon: Bot },
+  { title: "Live 3D map", detail: "Your weather, quakes and alerts", href: "/live", icon: Radar },
   { title: "Map", detail: "Verified incidents and districts", href: "/map", icon: MapIcon },
 ] as const;
 
@@ -80,6 +83,7 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
 
   return (
     <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 sm:gap-5">
+      <WelcomeHero />
       {!user && !guestChosen && (
         <section
           aria-label="Account"
@@ -107,9 +111,9 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
         >
           <div className="space-y-3">
             <p className="text-xs font-medium text-[#8fdde7]">Balochistan public safety</p>
-            <h1 id="report-heading" className="text-2xl font-bold leading-tight text-white sm:text-3xl">
+            <h2 id="report-heading" className="text-2xl font-bold leading-tight text-white sm:text-3xl">
               Report an emergency
-            </h1>
+            </h2>
             <p className="max-w-lg text-sm leading-relaxed text-slate-300">
               Send a description, photos and your location. Reports are reviewed by duty staff and routed to the responsible
               department. You receive a reference number to follow progress.
@@ -168,7 +172,7 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
         </section>
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {QUICK_ACTIONS.map(({ title, detail, href, icon: Icon }) => (
           <Link
             key={href}

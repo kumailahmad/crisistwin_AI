@@ -19,6 +19,15 @@ export interface MapIncident {
 const ESRI_IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 // AWS Open Data "Terrain Tiles" (Mapzen terrarium encoding), public and CORS-enabled.
 const TERRAIN = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+// OpenFreeMap (OpenMapTiles schema from OpenStreetMap): free, no key. Used for 3D buildings and town names.
+const OSM_VECTOR = "https://tiles.openfreemap.org/planet";
+const GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
+
+export interface MapFocus {
+  lat: number;
+  lon: number;
+  zoom: number;
+}
 
 /** Colour ramps per metric; stops are in the metric's unit. */
 export const RAMPS: Record<MapMetric, { unit: string; label: string; stops: [number, string][] }> = {
@@ -78,7 +87,13 @@ function rampExpression(metric: MapMetric) {
 function baseStyle(): StyleSpecification {
   return {
     version: 8,
+    glyphs: GLYPHS,
     sources: {
+      osm: {
+        type: "vector",
+        url: OSM_VECTOR,
+        attribution: "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors",
+      },
       imagery: {
         type: "raster",
         tiles: [ESRI_IMAGERY],
@@ -96,7 +111,13 @@ function baseStyle(): StyleSpecification {
     layers: [
       { id: "imagery", type: "raster", source: "imagery", paint: { "raster-saturation": -0.25, "raster-contrast": 0.1, "raster-brightness-max": 0.85 } },
       { id: "hillshade", type: "hillshade", source: "hillshade", paint: { "hillshade-exaggeration": 0.45, "hillshade-shadow-color": "#0b1220" } },
-      { id: "district-fill", type: "fill", source: "districts", paint: { "fill-color": "#64748b", "fill-opacity": 0.42 } },
+      {
+        id: "district-fill",
+        type: "fill",
+        source: "districts",
+        // Fade the weather colouring when zoomed into a town so imagery and buildings show through.
+        paint: { "fill-color": "#64748b", "fill-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0.42, 10, 0.06] },
+      },
       {
         id: "district-alert",
         type: "line",
@@ -114,6 +135,33 @@ function baseStyle(): StyleSpecification {
       },
       { id: "province-glow", type: "line", source: "province", paint: { "line-color": "#22d3ee", "line-width": 8, "line-blur": 6, "line-opacity": 0.55 } },
       { id: "province-line", type: "line", source: "province", paint: { "line-color": "#a5f3fc", "line-width": 1.6 } },
+      {
+        id: "buildings-3d",
+        type: "fill-extrusion",
+        source: "osm",
+        "source-layer": "building",
+        minzoom: 13,
+        paint: {
+          // Heights come from OpenStreetMap tags where mapped; untagged buildings get the schema's default.
+          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 4],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-color": [
+            "interpolate",
+            ["linear"],
+            ["coalesce", ["get", "render_height"], 4],
+            0,
+            "#e7d8c0",
+            10,
+            "#d6b98c",
+            25,
+            "#b98d5a",
+            60,
+            "#8c5e34",
+          ],
+          "fill-extrusion-opacity": ["interpolate", ["linear"], ["zoom"], 13, 0, 14, 0.92],
+          "fill-extrusion-vertical-gradient": true,
+        },
+      },
       {
         id: "quake-halo",
         type: "circle",
@@ -147,6 +195,21 @@ function baseStyle(): StyleSpecification {
           "circle-stroke-width": 1.5,
         },
       },
+      {
+        id: "place-labels",
+        type: "symbol",
+        source: "osm",
+        "source-layer": "place",
+        minzoom: 6,
+        filter: ["in", ["get", "class"], ["literal", ["city", "town", "village"]]],
+        layout: {
+          "text-field": ["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 6, 10, 12, 14],
+          "text-max-width": 8,
+        },
+        paint: { "text-color": "#f8fafc", "text-halo-color": "#0b1220", "text-halo-width": 1.4 },
+      },
     ],
     terrain: { source: "terrain", exaggeration: 1.5 },
     sky: {
@@ -172,6 +235,8 @@ export default function Balochistan3DMap({
   onSelect,
   threeD,
   autoRotate,
+  focus = null,
+  userPoint = null,
 }: {
   weather: DistrictWeather[];
   quakes: Earthquake[];
@@ -182,6 +247,10 @@ export default function Balochistan3DMap({
   onSelect: (district: string | null) => void;
   threeD: boolean;
   autoRotate: boolean;
+  /** Fly to this place (e.g. the user's location). null shows all of Balochistan. */
+  focus?: MapFocus | null;
+  /** Approximate user position, drawn as a pulsing dot. */
+  userPoint?: { lat: number; lon: number } | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -313,7 +382,7 @@ export default function Balochistan3DMap({
     const map = mapRef.current;
     if (!ready || !map) return;
     map.setTerrain(threeD ? { source: "terrain", exaggeration: 1.5 } : null);
-    map.easeTo({ pitch: threeD ? VIEW.pitch : 0, bearing: threeD ? VIEW.bearing : 0, duration: 900 });
+    map.easeTo({ pitch: threeD ? (map.getZoom() > 9 ? 62 : VIEW.pitch) : 0, bearing: threeD ? map.getBearing() || VIEW.bearing : 0, duration: 900 });
   }, [ready, threeD]);
 
   // Slow orbit while idle; stops as soon as the user touches the map.
@@ -346,6 +415,41 @@ export default function Balochistan3DMap({
       map.off("wheel", stop);
     };
   }, [ready, autoRotate, threeD]);
+
+  // Fly between "my place" and the whole province.
+  const focusKey = focus ? `${focus.lat.toFixed(3)},${focus.lon.toFixed(3)},${focus.zoom}` : "all";
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const mobile = window.innerWidth < 640;
+    const target = focus
+      ? { center: [focus.lon, focus.lat] as [number, number], zoom: focus.zoom, pitch: threeD ? 62 : 0, bearing: threeD ? -24 : 0 }
+      : { center: VIEW.center, zoom: mobile ? 4.35 : 5.6, pitch: threeD ? VIEW.pitch : 0, bearing: threeD ? VIEW.bearing : 0 };
+    if (reduce) map.jumpTo(target);
+    else map.flyTo({ ...target, duration: 2600, essential: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, focusKey]);
+
+  const userMarker = useRef<MlMarker | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    let cancelled = false;
+    userMarker.current?.remove();
+    userMarker.current = null;
+    if (!userPoint) return;
+    import("maplibre-gl").then(({ Marker }) => {
+      if (cancelled) return;
+      const el = document.createElement("div");
+      el.className = "ct-user-dot";
+      el.setAttribute("aria-label", "Your approximate location");
+      userMarker.current = new Marker({ element: el }).setLngLat([userPoint.lon, userPoint.lat]).addTo(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, userPoint?.lat, userPoint?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (failed) {
     return (

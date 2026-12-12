@@ -20,6 +20,8 @@ const g = globalThis as unknown as {
   __ctLiveInflight?: Map<string, Promise<unknown>>;
 };
 
+const MAX_ENTRIES = 300;
+
 export function clearLiveCache(): void {
   g.__ctLiveCache?.clear();
   g.__ctLiveInflight?.clear();
@@ -45,7 +47,10 @@ export async function cachedFeed<T>(
   try {
     const data = await p;
     const fetchedAt = now();
+    cache.delete(key);
     cache.set(key, { data, fetchedAt });
+    // Per-location keys could grow without bound; drop the oldest entries (Map keeps insertion order).
+    while (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value as string);
     return { data, fetched_at: new Date(fetchedAt).toISOString(), stale: false, error: null };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

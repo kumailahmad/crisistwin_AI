@@ -16,7 +16,8 @@ import {
   CloudSun,
   Droplets,
   ExternalLink,
-  Moon,
+  Globe2,
+  MapPin,
   RotateCw,
   ShieldAlert,
   Sun,
@@ -29,38 +30,18 @@ import { cn } from "@/lib/cn";
 import { useAsync } from "@/lib/hooks";
 import { incidents as incidentsApi, live } from "@/lib/services";
 import { STATIC_DISTRICTS } from "@/lib/data/districtsStatic";
-import type { DistrictWeather, WeatherWatch } from "@/lib/server/live/weather";
+import type { DistrictWeather } from "@/lib/server/live/weather";
 import { RAMPS, metricValue, type MapMetric } from "@/components/live/Balochistan3DMap";
+import { WATCH_META, WeatherIcon, dayLabel, haversineKm } from "@/components/live/weatherUi";
+import { ChoosePlaceCard, MyPlaceCard, type NearbySummary } from "@/components/live/MyPlaceCard";
+import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
+import { STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
+import type { MapFocus } from "@/components/live/Balochistan3DMap";
 
 const Map3D = dynamic(() => import("@/components/live/Balochistan3DMap"), {
   ssr: false,
   loading: () => <Skeleton className="h-full w-full rounded-none" />,
 });
-
-function WeatherIcon({ code, isDay, className }: { code: number | null; isDay?: boolean | null; className?: string }) {
-  const c = code ?? -1;
-  const Icon =
-    c === 0
-      ? isDay === false
-        ? Moon
-        : Sun
-      : c <= 2 && c > 0
-        ? CloudSun
-        : c === 3
-          ? Cloud
-          : c === 45 || c === 48
-            ? CloudFog
-            : c >= 51 && c <= 57
-              ? CloudDrizzle
-              : (c >= 61 && c <= 67) || (c >= 80 && c <= 82)
-                ? CloudRain
-                : (c >= 71 && c <= 77) || c === 85 || c === 86
-                  ? CloudSnow
-                  : c >= 95
-                    ? CloudLightning
-                    : Cloud;
-  return <Icon className={className} aria-hidden />;
-}
 
 function ago(iso: string | undefined, now: number): string {
   if (!iso) return "";
@@ -92,19 +73,6 @@ function useNow(everyMs = 30_000) {
     return () => clearInterval(id);
   }, [everyMs]);
   return now;
-}
-
-const WATCH_META: Record<WeatherWatch["kind"], { label: string; Icon: typeof Sun; tone: "blue" | "red" | "amber" | "orange" }> = {
-  heavy_rain: { label: "Heavy rain", Icon: CloudRain, tone: "blue" },
-  extreme_heat: { label: "Extreme heat", Icon: Thermometer, tone: "red" },
-  strong_wind: { label: "Strong wind", Icon: Wind, tone: "amber" },
-  thunderstorm: { label: "Thunderstorm", Icon: CloudLightning, tone: "orange" },
-};
-
-function dayLabel(date: string, i: number) {
-  if (i === 0) return "Today";
-  if (i === 1) return "Tomorrow";
-  return new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" });
 }
 
 function DistrictSheet({ w, onClose }: { w: DistrictWeather; onClose: () => void }) {
@@ -195,6 +163,35 @@ export default function LivePage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [threeD, setThreeD] = useState(true);
   const [rotate, setRotate] = useState(true);
+  const [scope, setScope] = useState<"here" | "all">("here");
+
+  // ---- "My place": GPS (with permission) or the district the user picked. Never guessed. ----
+  const loc = useCitizenLocation(STATIC_DISTRICT_OPTIONS);
+  const { permission, lat: gpsLat, lon: gpsLon, locating, requestGps } = loc;
+  useEffect(() => {
+    // Permission was already given earlier: refresh the fix without prompting again.
+    if (permission === "granted" && gpsLat === null && !locating) void requestGps();
+  }, [permission]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hasGps = gpsLat !== null && gpsLon !== null;
+  const gridKey = hasGps ? `${Math.round(gpsLat * 20)}:${Math.round(gpsLon * 20)}` : "none";
+  const hereQ = useAsync(
+    () => (hasGps ? live.here(gpsLat as number, gpsLon as number) : Promise.resolve(null)),
+    [gridKey],
+    hasGps ? `live-here-${gridKey}` : undefined,
+    { enabled: hasGps, ttlMs: 5 * 60_000 }
+  );
+  useAutoRefresh(hereQ.reload, 10 * 60_000);
+  const chosen = STATIC_DISTRICTS.find((d) => d.id === loc.selectedDistrictId) ?? null;
+  const hasPlace = hasGps || Boolean(chosen);
+  const pickDistrict = (id: number) => {
+    const d = STATIC_DISTRICTS.find((x) => x.id === id);
+    loc.setSelectedDistrictId(id, d?.name ?? null);
+    setScope("here");
+  };
+  const useGps = async () => {
+    const fix = await requestGps();
+    if (fix) setScope("here");
+  };
 
   const weather = useMemo(() => weatherQ.data?.data.districts ?? [], [weatherQ.data]);
   const quakes = useMemo(() => quakesQ.data?.data.events ?? [], [quakesQ.data]);
@@ -210,6 +207,29 @@ export default function LivePage() {
     return STATIC_DISTRICTS.filter((d) => ids.has(d.id)).map((d) => d.name);
   }, [overviewQ.data]);
   const selectedWeather = weather.find((w) => w.district === selected);
+
+  const placeName = hereQ.data?.place.district ?? (hasGps ? (hereQ.data && !hereQ.data.place.in_balochistan ? "Outside Balochistan" : "Your area") : chosen?.name ?? "");
+  const placeWeather: DistrictWeather | null = hasGps ? (hereQ.data?.data ?? null) : chosen ? (weather.find((w) => w.district === chosen.name) ?? null) : null;
+  const placePoint = hasGps
+    ? { lat: gpsLat as number, lon: gpsLon as number }
+    : chosen
+      ? { lat: chosen.centroid[1], lon: chosen.centroid[0] }
+      : null;
+  const placeDistrictId = hereQ.data?.place.district_id ?? chosen?.id ?? null;
+  const nearby: NearbySummary = useMemo(() => {
+    if (!placePoint) return { quakeCount: 0, nearestQuake: null, reportsNearby: 0, alertInDistrict: false };
+    const withDist = quakes.map((q) => ({ q, km: haversineKm(placePoint.lat, placePoint.lon, q.lat, q.lon) }));
+    const within = withDist.filter((x) => x.km <= 300).sort((a, b) => a.km - b.km);
+    return {
+      quakeCount: within.length,
+      nearestQuake: within[0] ? { magnitude: within[0].q.magnitude, km: within[0].km, place: within[0].q.place } : null,
+      reportsNearby: mapIncidents.filter((i) => haversineKm(placePoint.lat, placePoint.lon, i.latitude, i.longitude) <= 50).length,
+      alertInDistrict: placeDistrictId !== null && (overviewQ.data?.alert_district_ids ?? []).includes(placeDistrictId),
+    };
+  }, [placePoint?.lat, placePoint?.lon, quakes, mapIncidents, placeDistrictId, overviewQ.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focus: MapFocus | null =
+    scope === "here" && placePoint ? { lat: placePoint.lat, lon: placePoint.lon, zoom: hasGps ? 14.2 : 9.2 } : null;
+  const hereFetchedAt = hasGps ? hereQ.data?.fetched_at : weatherQ.data?.fetched_at;
 
   const ranked = useMemo(() => {
     const withTemp = weather.filter((w) => w.temperature_c !== null);
@@ -233,16 +253,65 @@ export default function LivePage() {
           <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
             <span className="ct-live-dot" aria-hidden /> Live
           </p>
-          <h1 className="text-2xl font-extrabold tracking-tight text-ct-text sm:text-3xl">Balochistan right now</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ct-text sm:text-3xl">
+            {scope === "here" && hasPlace ? "Your place right now" : "Balochistan right now"}
+          </h1>
           <p className="text-sm text-ct-muted">
-            Weather for all {STATIC_DISTRICTS.length} districts, recent earthquakes and verified reports. Updates on its own.
+            {scope === "here" && hasPlace
+              ? "Live weather, nearby earthquakes and alerts for where you are. Updates on its own."
+              : `Weather for all ${STATIC_DISTRICTS.length} districts, recent earthquakes and verified reports. Updates on its own.`}
           </p>
         </div>
-        <p className="text-xs text-ct-muted">
-          {fetchedAt ? `Weather updated ${ago(fetchedAt, now)}` : weatherQ.error ? "Weather source unreachable, retrying automatically" : "Loading weather…"}
-          {weatherQ.data?.stale ? " · source unreachable, showing last data" : ""}
+        {scope === "all" && hasPlace && (
+          <button
+            type="button"
+            onClick={() => setScope("here")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-ct-border bg-ct-surface px-3 py-1.5 text-xs font-semibold text-ct-text hover:bg-ct-soft"
+          >
+            <MapPin className="h-3.5 w-3.5" aria-hidden /> Back to {chosen && !hasGps ? chosen.name : "my place"}
+          </button>
+        )}
+        <p className="w-full text-xs text-ct-muted sm:w-auto">
+          {scope === "here" && hasGps
+            ? hereQ.data
+              ? `Updated ${ago(hereQ.data.fetched_at, now)}${hereQ.data.stale ? " · source unreachable, showing last data" : ""}`
+              : hereQ.error
+                ? "Weather source unreachable, retrying automatically"
+                : "Loading weather…"
+            : fetchedAt
+              ? `Weather updated ${ago(fetchedAt, now)}${weatherQ.data?.stale ? " · source unreachable, showing last data" : ""}`
+              : weatherQ.error
+                ? "Weather source unreachable, retrying automatically"
+                : "Loading weather…"}
         </p>
       </header>
+
+      {scope === "here" &&
+        (hasPlace ? (
+          <MyPlaceCard
+            placeName={placeName || "Your area"}
+            sourceLabel={hasGps ? "Your location" : "Your district"}
+            weather={placeWeather}
+            loading={hasGps ? hereQ.loading : !weatherQ.data && !weatherQ.error}
+            error={hasGps ? hereQ.error : weatherQ.error}
+            nearby={nearby}
+            updatedLabel={hereFetchedAt ? `Updated ${ago(hereFetchedAt, now)}` : "Loading live data…"}
+            onShowAll={() => setScope("all")}
+            onUseGps={useGps}
+            locating={locating}
+            usingGps={hasGps}
+            districtId={placeDistrictId}
+            onPickDistrict={pickDistrict}
+          />
+        ) : (
+          <ChoosePlaceCard
+            onUseGps={useGps}
+            locating={locating}
+            error={loc.error}
+            onPickDistrict={pickDistrict}
+            onShowAll={() => setScope("all")}
+          />
+        ))}
 
       <section className="relative -mx-4 overflow-hidden border-y border-ct-border bg-[#0b1220] sm:mx-0 sm:rounded-3xl sm:border">
         <div className="h-[64vh] min-h-[420px] sm:h-[560px]">
@@ -255,7 +324,9 @@ export default function LivePage() {
             selected={selected}
             onSelect={setSelected}
             threeD={threeD}
-            autoRotate={rotate}
+            autoRotate={rotate && !(scope === "here" && hasGps)}
+            focus={focus}
+            userPoint={hasGps ? { lat: gpsLat as number, lon: gpsLon as number } : null}
           />
         </div>
 
@@ -331,7 +402,7 @@ export default function LivePage() {
           </div>
         </div>
 
-        {weatherQ.error && !weatherQ.data && (
+        {weatherQ.error && !weatherQ.data && !(scope === "here" && hasGps) && (
           <div className="absolute inset-x-3 top-[6.5rem] rounded-xl bg-red-950/85 sm:top-16 p-3 text-xs text-red-100">{weatherQ.error}</div>
         )}
       </section>
@@ -342,6 +413,21 @@ export default function LivePage() {
         </Card>
       )}
 
+      {scope === "here" && hasPlace && (
+        <button
+          type="button"
+          onClick={() => {
+            setScope("all");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-ct-border bg-ct-surface py-3 text-sm font-semibold text-ct-text shadow-sm hover:bg-ct-soft"
+        >
+          <Globe2 className="h-4 w-4" aria-hidden /> More: show all of Balochistan
+        </button>
+      )}
+
+      {(scope === "all" || !hasPlace) && (
+      <>
       <div className="grid gap-3 sm:grid-cols-4 grid-cols-2">
         {[
           { label: "Active alerts", value: overviewQ.data?.active_alerts, Icon: ShieldAlert, tone: "text-red-500", href: "/alerts" },
@@ -519,6 +605,8 @@ export default function LivePage() {
           </Card>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
