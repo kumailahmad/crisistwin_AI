@@ -113,7 +113,7 @@ function normalizeStoredMsgs(raw: unknown): Msg[] {
 
 function formatChatError(err: { status?: number; message?: string }): string {
   if (err.status === 503) {
-    return "The AI assistant is temporarily unavailable or not configured right now.";
+    return err.message || "The AI assistant is temporarily unavailable or not configured right now.";
   }
   if (err.status === 429) {
     return "Too many requests right now. Please wait a minute and tap Retry.";

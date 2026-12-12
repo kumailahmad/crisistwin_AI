@@ -21,7 +21,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     private readonly fetchImpl?: typeof fetch
   ) {}
 
-  private buildBody(req: GenerateRequest, model: string, stream: boolean) {
+  private buildBody(req: GenerateRequest, model: string, stream: boolean, plain = false) {
     const messages: Record<string, unknown>[] = [];
     if (req.system) messages.push({ role: "system", content: req.system });
     for (const m of req.messages) messages.push(toChatMessage(m));
@@ -35,7 +35,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
       // they ran out before writing any answer (empty reply, finish_reason=length), which is why
       // the assistant "did not answer". Give them room for both and keep reasoning short.
       max_tokens: reasoning ? wanted + REASONING_TOKEN_HEADROOM : wanted,
-      ...(reasoning && this.id === "groq" && /gpt-oss/i.test(model)
+      ...(!plain && reasoning && this.id === "groq" && /gpt-oss/i.test(model)
         ? { reasoning_effort: "low", include_reasoning: false }
         : {}),
       ...(req.json ? { response_format: { type: "json_object" } } : {}),
@@ -43,16 +43,28 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     };
   }
 
-  private post(req: GenerateRequest, opts: ProviderCallOptions, stream: boolean) {
+  private send(req: GenerateRequest, opts: ProviderCallOptions, stream: boolean, plain: boolean) {
     return postJson({
       url: `${this.baseUrl.replace(/\/$/, "")}/chat/completions`,
       headers: { Authorization: `Bearer ${this.apiKey}` },
-      body: this.buildBody(req, opts.model, stream),
+      body: this.buildBody(req, opts.model, stream, plain),
       timeoutMs: opts.timeoutMs,
       maxRetries: opts.maxRetries,
       signal: opts.signal,
       fetchImpl: this.fetchImpl,
     });
+  }
+
+  private async post(req: GenerateRequest, opts: ProviderCallOptions, stream: boolean) {
+    try {
+      return await this.send(req, opts, stream, false);
+    } catch (e) {
+      // If a provider refuses the optional reasoning settings, ask again without them.
+      if (e instanceof ProviderHttpError && e.status === 400 && /reason/i.test(e.message)) {
+        return this.send(req, opts, stream, true);
+      }
+      throw e;
+    }
   }
 
   async generate(req: GenerateRequest, opts: ProviderCallOptions) {

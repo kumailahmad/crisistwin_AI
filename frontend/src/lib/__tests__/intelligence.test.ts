@@ -258,3 +258,33 @@ test("Groq gpt-oss (reasoning model): low effort, no reasoning text, extra token
     /token budget/
   );
 });
+
+test("openai-compatible adapter retries without reasoning settings when a provider refuses them", async () => {
+  const { OpenAiCompatibleAdapter } = await import("../server/intelligence/providers/openaiCompatible");
+  const bodies: Record<string, unknown>[] = [];
+  const fakeFetch = (async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    bodies.push(body);
+    if ("reasoning_effort" in body) {
+      return new Response(JSON.stringify({ error: { message: "property 'reasoning_effort' is unsupported" } }), { status: 400 });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const a = new OpenAiCompatibleAdapter("groq", "https://example.test/v1", "k", fakeFetch);
+  const out = await a.generate(
+    { purpose: "assistant", messages: [{ role: "user", content: "hi" }] },
+    { model: "openai/gpt-oss-120b", timeoutMs: 2000, maxRetries: 0 }
+  );
+  assert.equal(out.text, "ok");
+  assert.equal(bodies.length, 2);
+  assert.ok(!("reasoning_effort" in bodies[1]));
+});
+
+test("aiFailureReason gives a safe, specific reason", async () => {
+  const { aiFailureReason } = await import("../server/ai");
+  assert.match(aiFailureReason(new Error("groq/x: HTTP 401: Invalid API Key")), /key on the server was rejected/);
+  assert.match(aiFailureReason(new Error("HTTP 429: Rate limit reached for tokens per minute")), /usage limit/);
+  assert.match(aiFailureReason(new Error("HTTP 404: The model `x` does not exist")), /model name/);
+  assert.match(aiFailureReason(new Error("HTTP 413: Request too large")), /larger than/);
+  assert.doesNotMatch(aiFailureReason(new Error("HTTP 401 gsk_secret123")), /gsk_/);
+});

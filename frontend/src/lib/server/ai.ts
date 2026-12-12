@@ -72,6 +72,28 @@ export function boundAiPrompt(prompt: string, maxChars = MAX_AI_PROMPT_CHARS): s
   return prompt.slice(0, maxChars);
 }
 
+/**
+ * Short, safe reason for a failed AI call, for the person using the assistant and for admins.
+ * Built from the provider's status and error text; never includes keys or the prompt.
+ */
+export function aiFailureReason(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const m = raw.toLowerCase();
+  if (/\b(401|403)\b|invalid api key|invalid_api_key|unauthori[sz]ed|permission/.test(m))
+    return "the AI key on the server was rejected; check GROQ_API_KEY in Vercel";
+  if (/\b413\b|request too large|too many tokens|context length|maximum context/.test(m))
+    return "the request is larger than the AI provider allows";
+  if (/\b429\b|rate limit|rate_limit|tokens per (minute|day)|quota|resource_exhausted/.test(m))
+    return "the AI provider's usage limit was reached; try again in a minute";
+  if (/\b404\b|model_not_found|does not exist|decommissioned|not found|no longer supported/.test(m))
+    return "the AI model name is not available; check GROQ_TEXT_MODEL or the AI settings";
+  if (/\b400\b|invalid_request|unsupported|invalid/.test(m)) return "the AI provider rejected the request (HTTP 400)";
+  if (/timeout|timed out|aborted|etimedout|econn|fetch failed|network/.test(m)) return "the AI provider did not respond in time";
+  if (/empty response|finish_reason=length|token budget/.test(m)) return "the AI model returned an empty answer";
+  if (/\b5\d\d\b/.test(m)) return "the AI provider had a server error";
+  return "unknown AI provider error";
+}
+
 function translateError(err: unknown, cfg?: AiConfig): Error {
   if (err instanceof AiUnavailableError) {
     return new AIUnavailable(
