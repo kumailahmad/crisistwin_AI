@@ -219,3 +219,12 @@ test("secrets: production refuses missing or weak SECRET_KEY instead of using a 
   assert.equal(requireSecretKey({ APP_ENV: "production", SECRET_KEY: "x".repeat(40) }), "x".repeat(40));
   assert.equal(requireSecretKey({}), "dev-only-change-me");
 });
+
+test("engine: a stream that opens but yields nothing falls back to the next provider", async () => {
+  const { engine } = scriptedEngine((_r, provider) => (provider === "groq" ? "" : "answer from gemini"));
+  const out = await engine.stream({ purpose: "assistant", messages: [{ role: "user", content: "hi" }] });
+  assert.equal(out.provider, "gemini");
+  let text = "";
+  for await (const chunk of out.stream) text += chunk;
+  assert.equal(text, "answer from gemini");
+});

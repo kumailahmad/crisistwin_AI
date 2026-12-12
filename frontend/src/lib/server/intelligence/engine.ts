@@ -125,8 +125,13 @@ export class IntelligenceEngine {
           maxRetries: settings.maxRetries,
           signal: opts.signal,
         });
+        // Wait for the first chunk before committing to this provider, so a stream that opens and
+        // then fails or stays empty still falls back to the next provider.
+        const iterator = out.stream[Symbol.asyncIterator]();
+        const first = await iterator.next();
+        if (first.done || !first.value) throw new InvalidModelOutputError("Stream ended without any content");
         this.metrics.record(this.callRecord(req, target, started, true, null));
-        return { stream: out.stream, provider: target.provider, model: out.model };
+        return { stream: prependChunk(first.value, iterator), provider: target.provider, model: out.model };
       } catch (err) {
         const message = errorMessage(err);
         attempts.push({ ...target, message });
@@ -207,6 +212,15 @@ export class IntelligenceEngine {
       outputTokens: null,
       error,
     };
+  }
+}
+
+async function* prependChunk(first: string, rest: AsyncIterator<string>): AsyncGenerator<string> {
+  yield first;
+  while (true) {
+    const next = await rest.next();
+    if (next.done) return;
+    yield next.value;
   }
 }
 
