@@ -1,4 +1,5 @@
 "use client";
+import { SimpleMarkdown } from "@/components/ui/SimpleMarkdown";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import {
@@ -462,7 +463,7 @@ function AssistantContent() {
                 <div
                   dir="auto"
                   className={cn(
-                    "max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-[15px] leading-relaxed sm:max-w-[78%]",
+                    "max-w-[85%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed sm:max-w-[78%]",
                     (m.lang === "ur" || m.lang === "bal") && "font-urdu leading-loose",
                     m.role === "user"
                       ? "bg-[#0B1424] text-[#EDF5FA] dark:bg-[#21C7D9] dark:text-[#0B1424]"
@@ -471,7 +472,11 @@ function AssistantContent() {
                         : "border border-ct-border bg-ct-surface text-ct-text shadow-sm"
                   )}
                 >
-                  <p>{m.text}</p>
+                  {m.role === "assistant" && !m.error ? (
+                    <SimpleMarkdown text={m.text} />
+                  ) : (
+                    <p className="whitespace-pre-wrap">{m.text}</p>
+                  )}
                   {m.error && m.retryPrompt && (
                     <div className="mt-2.5 flex items-center gap-2">
                       <button
