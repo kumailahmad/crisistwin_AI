@@ -12,3 +12,4 @@ local.properties
 .env.local
 backend/.env
 eval/results/
+frontend/public/vendor/

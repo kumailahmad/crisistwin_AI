@@ -49,6 +49,7 @@ import {
 } from "@/lib/server/store";
 import { handleAiAdminRoutes } from "@/lib/server/aiAdminApi";
 import { handleWorkflowRoutes } from "@/lib/server/workflowApi";
+import { handleLiveRoutes } from "@/lib/server/liveApi";
 import { buildTrackingSteps, incidentJobStatus } from "@/lib/server/incidentWorkflow";
 import { handleDepartmentRoutes } from "@/lib/server/departmentApi";
 import { drainIncidentJobs, opportunisticDrainTask, recoverStalePendingIncidents } from "@/lib/server/incidentJobs";
@@ -512,6 +513,9 @@ async function handleInner(
     requireAdmin: () => requireAdmin(req, store),
   });
   if (aiAdminHandled) return { res: aiAdminHandled, storeDurMs, store };
+
+  const liveHandled = await handleLiveRoutes({ segs, method, store });
+  if (liveHandled) return { res: liveHandled, storeDurMs, store };
 
   const workflowHandled = await handleWorkflowRoutes({
     req,

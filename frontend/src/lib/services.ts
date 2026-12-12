@@ -415,6 +415,24 @@ export const assistant = {
   },
 };
 
+export type LiveFeed<T> = { data: T; fetched_at: string; stale: boolean; error: string | null };
+export type LiveOverview = {
+  generated_at: string;
+  active_alerts: number;
+  alert_district_ids: number[];
+  verified_reports_7d: number;
+  open_responses: number;
+  verified_resources: number;
+  districts: number;
+};
+
+/** Public live feeds: Open-Meteo weather, USGS earthquakes and platform counts. */
+export const live = {
+  weather: () => api<LiveFeed<import("@/lib/server/live/weather").WeatherSnapshot>>("/live/weather"),
+  earthquakes: () => api<LiveFeed<import("@/lib/server/live/earthquakes").EarthquakeSnapshot>>("/live/earthquakes"),
+  overview: () => api<LiveOverview>("/live/overview"),
+};
+
 export const reports = {
   overview: () => api<Overview>("/reports/overview"),
   risk: () => api<{ total: number; by_category: Record<string, number>; disclaimer: string }>("/reports/risk"),

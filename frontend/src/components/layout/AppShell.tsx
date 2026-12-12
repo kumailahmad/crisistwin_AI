@@ -16,6 +16,7 @@ import {
   Megaphone,
   Menu,
   Moon,
+  Radar,
   Shield,
   ShieldAlert,
   Sun,
@@ -38,12 +39,13 @@ const CITIZEN_NAV = [
   { href: "/", label: "Home", mobileLabel: "Home", icon: Home },
   { href: "/alerts", label: "Alerts", mobileLabel: "Alerts", icon: ShieldAlert },
   { href: "/report", label: "Report", mobileLabel: "Report", icon: Megaphone, hot: true },
-  { href: "/about", label: "About", mobileLabel: "About", icon: Info },
+  { href: "/live", label: "Live", mobileLabel: "Live", icon: Radar },
   { href: "/profile", label: "Account", mobileLabel: "Account", icon: UserCircle2 },
 ] as const;
 
 const DRAWER_LINKS = [
   { href: "/", label: "Home", icon: Home },
+  { href: "/live", label: "Live 3D Map & Weather", icon: Radar },
   { href: "/alerts", label: "Latest Public Alerts", icon: ShieldAlert },
   { href: "/report", label: "Report Emergency", icon: Megaphone, hot: true },
   { href: "/resources", label: "Emergency Help", icon: Hospital },
