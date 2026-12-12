@@ -166,3 +166,56 @@ h1, h2, h3, h4 {
 @media (prefers-reduced-motion: reduce) {
   .ct-live-dot { animation: none; }
 }
+
+/* User location dot on the live map */
+.ct-user-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #2563eb;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.6);
+  animation: ct-user-pulse 2s infinite;
+}
+@keyframes ct-user-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55); }
+  70% { box-shadow: 0 0 0 18px rgba(37, 99, 235, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ct-user-dot { animation: none; }
+}
+
+/* Welcome hero */
+.ct-aurora {
+  background:
+    radial-gradient(60% 80% at 10% 0%, rgba(34, 211, 238, 0.28), transparent 60%),
+    radial-gradient(50% 70% at 90% 20%, rgba(99, 102, 241, 0.32), transparent 60%),
+    radial-gradient(60% 60% at 60% 110%, rgba(220, 69, 77, 0.22), transparent 60%),
+    linear-gradient(160deg, #07101f 0%, #0b1d3a 55%, #08142a 100%);
+  background-size: 140% 140%;
+  animation: ct-aurora 18s ease-in-out infinite alternate;
+}
+@keyframes ct-aurora {
+  0% { background-position: 0% 0%; }
+  100% { background-position: 100% 60%; }
+}
+.ct-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ct-draw 3.2s ease-out forwards;
+}
+@keyframes ct-draw {
+  to { stroke-dashoffset: 0; }
+}
+.ct-twinkle {
+  animation: ct-twinkle 3s ease-in-out infinite;
+}
+@keyframes ct-twinkle {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ct-aurora, .ct-twinkle { animation: none; }
+  .ct-draw { animation: none; stroke-dashoffset: 0; }
+}

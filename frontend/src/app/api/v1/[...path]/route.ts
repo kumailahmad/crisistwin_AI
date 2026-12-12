@@ -514,7 +514,7 @@ async function handleInner(
   });
   if (aiAdminHandled) return { res: aiAdminHandled, storeDurMs, store };
 
-  const liveHandled = await handleLiveRoutes({ segs, method, store });
+  const liveHandled = await handleLiveRoutes({ segs, method, store, query: req.nextUrl.searchParams });
   if (liveHandled) return { res: liveHandled, storeDurMs, store };
 
   const workflowHandled = await handleWorkflowRoutes({

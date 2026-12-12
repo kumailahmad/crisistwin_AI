@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cachedFeed, clearLiveCache } from "../server/live/cache";
 import { buildUsgsUrl, parseUsgs } from "../server/live/earthquakes";
-import { buildOpenMeteoUrl, computeWatches, describeWeatherCode, parseOpenMeteo } from "../server/live/weather";
+import { buildOpenMeteoUrl, computeWatches, describeWeatherCode, getPointWeather, parseOpenMeteo, roundForPrivacy } from "../server/live/weather";
 
 const POINTS = [
   { name: "Quetta", lat: 30.18, lon: 66.99 },
@@ -92,4 +92,32 @@ test("live cache serves fresh data, then the last good copy marked stale when th
   assert.equal(stale.error, "down");
   clearLiveCache();
   await assert.rejects(() => cachedFeed("k", 1000, async () => Promise.reject(new Error("down")), now));
+});
+
+test("my-location weather rounds the position to ~5 km before calling Open-Meteo", async () => {
+  clearLiveCache();
+  assert.equal(roundForPrivacy(30.1834), 30.2);
+  assert.equal(roundForPrivacy(66.9912), 67);
+  const urls: string[] = [];
+  const fakeFetch = (async (url: string) => {
+    urls.push(url);
+    return new Response(JSON.stringify(location(21, [0, 0, 0])), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const r = await getPointWeather(30.18341, 66.99127, "Quetta", fakeFetch);
+  assert.equal(r.data.temperature_c, 21);
+  assert.ok(urls[0].includes("latitude=30.2000") && urls[0].includes("longitude=67.0000"), urls[0]);
+  assert.ok(!urls[0].includes("30.1834"), "precise coordinate must not be sent upstream");
+  // Same ~5 km cell is served from cache, no second upstream call.
+  await getPointWeather(30.19, 66.98, "Quetta", fakeFetch);
+  assert.equal(urls.length, 1);
+});
+
+test("live cache stays bounded for many locations", async () => {
+  clearLiveCache();
+  for (let i = 0; i < 320; i++) await cachedFeed(`k${i}`, 60_000, async () => i);
+  // Oldest keys were evicted; the newest are still served from cache.
+  let calls = 0;
+  await cachedFeed("k319", 60_000, async () => ++calls);
+  await cachedFeed("k0", 60_000, async () => ++calls);
+  assert.equal(calls, 1);
 });

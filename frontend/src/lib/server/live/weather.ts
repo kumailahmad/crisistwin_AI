@@ -189,3 +189,25 @@ export async function getDistrictWeather(
     };
   });
 }
+
+/**
+ * Round a user's position before it leaves the device's request: ~5 km grid. Weather models
+ * are coarser than this anyway, and it keeps precise home locations out of upstream logs and caches.
+ */
+export function roundForPrivacy(v: number): number {
+  return Math.round(v * 20) / 20;
+}
+
+/** Live weather for one (rounded) point, e.g. the user's own location. */
+export async function getPointWeather(
+  lat: number,
+  lon: number,
+  label: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<LiveResult<DistrictWeather>> {
+  const point: DistrictPoint = { name: label, lat: roundForPrivacy(lat), lon: roundForPrivacy(lon) };
+  return cachedFeed(`weather:point:${point.lat},${point.lon}`, WEATHER_TTL_MS, async () => {
+    const raw = await fetchJson(buildOpenMeteoUrl([point]), 15_000, fetchImpl);
+    return parseOpenMeteo(raw, [point])[0];
+  });
+}
