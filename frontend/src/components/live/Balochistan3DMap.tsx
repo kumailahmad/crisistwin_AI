@@ -1,0 +1,358 @@
+"use client";
+
+import "maplibre-gl/dist/maplibre-gl.css";
+import type { GeoJSONSource, Map as MlMap, Marker as MlMarker, StyleSpecification } from "maplibre-gl";
+import { useEffect, useRef, useState } from "react";
+import type { Earthquake } from "@/lib/server/live/earthquakes";
+import type { DistrictWeather } from "@/lib/server/live/weather";
+
+export type MapMetric = "temperature" | "rain" | "wind";
+
+export interface MapIncident {
+  id: number;
+  type: string;
+  severity: string;
+  latitude: number;
+  longitude: number;
+}
+
+const ESRI_IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+// AWS Open Data "Terrain Tiles" (Mapzen terrarium encoding), public and CORS-enabled.
+const TERRAIN = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+
+/** Colour ramps per metric; stops are in the metric's unit. */
+export const RAMPS: Record<MapMetric, { unit: string; label: string; stops: [number, string][] }> = {
+  temperature: {
+    unit: "°C",
+    label: "Temperature now",
+    stops: [
+      [-5, "#3b82f6"],
+      [5, "#22d3ee"],
+      [15, "#a3e635"],
+      [25, "#facc15"],
+      [35, "#f97316"],
+      [45, "#dc2626"],
+    ],
+  },
+  rain: {
+    unit: "mm",
+    label: "Rain next 3 days",
+    stops: [
+      [0, "#e2e8f0"],
+      [2, "#93c5fd"],
+      [10, "#3b82f6"],
+      [25, "#1d4ed8"],
+      [50, "#7c3aed"],
+    ],
+  },
+  wind: {
+    unit: "km/h",
+    label: "Max wind next 3 days",
+    stops: [
+      [0, "#d1fae5"],
+      [15, "#6ee7b7"],
+      [30, "#fbbf24"],
+      [50, "#f97316"],
+      [70, "#dc2626"],
+    ],
+  },
+};
+
+export function metricValue(w: DistrictWeather | undefined, metric: MapMetric): number | null {
+  if (!w) return null;
+  if (metric === "temperature") return w.temperature_c;
+  if (metric === "rain") {
+    const vals = w.daily.map((d) => d.precipitation_mm).filter((v): v is number => v !== null);
+    return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) * 10) / 10 : null;
+  }
+  const winds = w.daily.map((d) => d.wind_max_kmh).filter((v): v is number => v !== null);
+  return winds.length ? Math.max(...winds) : null;
+}
+
+function rampExpression(metric: MapMetric) {
+  const stops = RAMPS[metric].stops.flatMap(([v, c]) => [v, c]);
+  // Districts without a value are drawn neutral grey rather than coloured by a guess.
+  return ["case", ["==", ["get", "value"], null], "#64748b", ["interpolate", ["linear"], ["get", "value"], ...stops]];
+}
+
+function baseStyle(): StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      imagery: {
+        type: "raster",
+        tiles: [ESRI_IMAGERY],
+        tileSize: 256,
+        maxzoom: 18,
+        attribution: "Imagery © Esri, Maxar, Earthstar Geographics",
+      },
+      terrain: { type: "raster-dem", tiles: [TERRAIN], tileSize: 256, encoding: "terrarium", maxzoom: 12, attribution: "Terrain: AWS Terrain Tiles (Mapzen)" },
+      hillshade: { type: "raster-dem", tiles: [TERRAIN], tileSize: 256, encoding: "terrarium", maxzoom: 12 },
+      districts: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      province: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      quakes: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      incidents: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    },
+    layers: [
+      { id: "imagery", type: "raster", source: "imagery", paint: { "raster-saturation": -0.25, "raster-contrast": 0.1, "raster-brightness-max": 0.85 } },
+      { id: "hillshade", type: "hillshade", source: "hillshade", paint: { "hillshade-exaggeration": 0.45, "hillshade-shadow-color": "#0b1220" } },
+      { id: "district-fill", type: "fill", source: "districts", paint: { "fill-color": "#64748b", "fill-opacity": 0.42 } },
+      {
+        id: "district-alert",
+        type: "line",
+        source: "districts",
+        filter: ["==", ["get", "alert"], true],
+        paint: { "line-color": "#ef4444", "line-width": 3.5, "line-blur": 1.5 },
+      },
+      { id: "district-line", type: "line", source: "districts", paint: { "line-color": "#f8fafc", "line-width": 0.9, "line-opacity": 0.75 } },
+      {
+        id: "district-selected",
+        type: "line",
+        source: "districts",
+        filter: ["==", ["get", "name"], ""],
+        paint: { "line-color": "#22d3ee", "line-width": 3 },
+      },
+      { id: "province-glow", type: "line", source: "province", paint: { "line-color": "#22d3ee", "line-width": 8, "line-blur": 6, "line-opacity": 0.55 } },
+      { id: "province-line", type: "line", source: "province", paint: { "line-color": "#a5f3fc", "line-width": 1.6 } },
+      {
+        id: "quake-halo",
+        type: "circle",
+        source: "quakes",
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["coalesce", ["get", "mag"], 2.5], 2.5, 8, 6, 28],
+          "circle-color": "#f97316",
+          "circle-opacity": 0.18,
+          "circle-pitch-alignment": "map",
+        },
+      },
+      {
+        id: "quake-dot",
+        type: "circle",
+        source: "quakes",
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["coalesce", ["get", "mag"], 2.5], 2.5, 3, 6, 9],
+          "circle-color": "#fb923c",
+          "circle-stroke-color": "#fff7ed",
+          "circle-stroke-width": 1,
+        },
+      },
+      {
+        id: "incident-dot",
+        type: "circle",
+        source: "incidents",
+        paint: {
+          "circle-radius": 5,
+          "circle-color": ["match", ["get", "severity"], "critical", "#dc2626", "high", "#f97316", "medium", "#facc15", "#22c55e"],
+          "circle-stroke-color": "#0f172a",
+          "circle-stroke-width": 1.5,
+        },
+      },
+    ],
+    terrain: { source: "terrain", exaggeration: 1.5 },
+    sky: {
+      "sky-color": "#0b1d3a",
+      "horizon-color": "#5aa9d6",
+      "fog-color": "#a7c7e7",
+      "sky-horizon-blend": 0.6,
+      "horizon-fog-blend": 0.5,
+      "fog-ground-blend": 0.4,
+    },
+  } as StyleSpecification;
+}
+
+const VIEW = { center: [66.1, 28.4] as [number, number], pitch: 52, bearing: -14 };
+
+export default function Balochistan3DMap({
+  weather,
+  quakes,
+  incidents,
+  alertDistrictNames,
+  metric,
+  selected,
+  onSelect,
+  threeD,
+  autoRotate,
+}: {
+  weather: DistrictWeather[];
+  quakes: Earthquake[];
+  incidents: MapIncident[];
+  alertDistrictNames: string[];
+  metric: MapMetric;
+  selected: string | null;
+  onSelect: (district: string | null) => void;
+  threeD: boolean;
+  autoRotate: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const markers = useRef<MlMarker[]>([]);
+  const geo = useRef<{ districts: GeoJSON.FeatureCollection | null; province: GeoJSON.Feature | null }>({ districts: null, province: null });
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+
+  // Create the map once.
+  useEffect(() => {
+    let cancelled = false;
+    let map: MlMap | null = null;
+    (async () => {
+      try {
+        const [{ Map, NavigationControl, AttributionControl, setWorkerUrl, getVersion }, districts, province] = await Promise.all([
+          import("maplibre-gl"),
+          fetch("/data/districts.geojson").then((r) => r.json() as Promise<GeoJSON.FeatureCollection>),
+          fetch("/data/balochistan.geojson").then((r) => r.json() as Promise<GeoJSON.Feature>),
+        ]);
+        if (cancelled || !box.current) return;
+        // The worker file is copied to /public/vendor by scripts/copy-maplibre-worker.mjs.
+        setWorkerUrl(`/vendor/maplibre-gl-worker.mjs?v=${getVersion()}`);
+        geo.current = { districts, province };
+        const mobile = window.innerWidth < 640;
+        map = new Map({
+          container: box.current,
+          style: baseStyle(),
+          center: VIEW.center,
+          zoom: mobile ? 4.35 : 5.6,
+          pitch: VIEW.pitch,
+          bearing: VIEW.bearing,
+          maxPitch: 75,
+          minZoom: 4,
+          maxZoom: 13,
+          attributionControl: false,
+        });
+        // Phones use pinch / two-finger gestures; the button stack would cover the layer toolbar.
+        if (!mobile) map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
+        map.addControl(new AttributionControl({ compact: true }), "bottom-right");
+        map.on("load", () => {
+          if (cancelled || !map) return;
+          (map.getSource("province") as GeoJSONSource).setData(province);
+          setReady(true);
+        });
+        map.on("click", "district-fill", (e) => {
+          const name = e.features?.[0]?.properties?.name as string | undefined;
+          onSelectRef.current(name ?? null);
+        });
+        map.on("mouseenter", "district-fill", () => map && (map.getCanvas().style.cursor = "pointer"));
+        map.on("mouseleave", "district-fill", () => map && (map.getCanvas().style.cursor = ""));
+        map.on("error", (e) => console.warn("[map]", e.error?.message));
+        mapRef.current = map;
+      } catch (e) {
+        setFailed(e instanceof Error ? e.message : "Map could not start");
+      }
+    })();
+    return () => {
+      cancelled = true;
+      markers.current.forEach((m) => m.remove());
+      markers.current = [];
+      map?.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // District colours, alert outlines and value chips.
+  useEffect(() => {
+    const map = mapRef.current;
+    const districts = geo.current.districts;
+    if (!ready || !map || !districts) return;
+    const byName = new globalThis.Map(weather.map((w) => [w.district, w]));
+    const alertSet = new Set(alertDistrictNames);
+    const fc: GeoJSON.FeatureCollection = {
+      type: "FeatureCollection",
+      features: districts.features.map((f) => {
+        const name = String(f.properties?.name ?? "");
+        return { ...f, properties: { ...f.properties, name, value: metricValue(byName.get(name), metric), alert: alertSet.has(name) } };
+      }),
+    };
+    (map.getSource("districts") as GeoJSONSource).setData(fc);
+    map.setPaintProperty("district-fill", "fill-color", rampExpression(metric) as never);
+
+    let cancelled = false;
+    import("maplibre-gl").then(({ Marker }) => {
+      if (cancelled) return;
+      markers.current.forEach((m) => m.remove());
+      markers.current = weather.map((w) => {
+        const v = metricValue(w, metric);
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "ct-map-chip";
+        el.textContent = v === null ? "–" : `${Math.round(v)}${metric === "temperature" ? "°" : ""}`;
+        el.title = `${w.district}: ${v === null ? "no data" : `${v} ${RAMPS[metric].unit}`}`;
+        el.setAttribute("aria-label", el.title);
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          onSelectRef.current(w.district);
+        });
+        return new Marker({ element: el, pitchAlignment: "viewport", rotationAlignment: "viewport" }).setLngLat([w.lon, w.lat]).addTo(map);
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, weather, metric, alertDistrictNames]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    (map.getSource("quakes") as GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: quakes.map((q) => ({ type: "Feature", geometry: { type: "Point", coordinates: [q.lon, q.lat] }, properties: { mag: q.magnitude, place: q.place } })),
+    });
+    (map.getSource("incidents") as GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: incidents.map((i) => ({ type: "Feature", geometry: { type: "Point", coordinates: [i.longitude, i.latitude] }, properties: { severity: i.severity, type: i.type } })),
+    });
+  }, [ready, quakes, incidents]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    map.setFilter("district-selected", ["==", ["get", "name"], selected ?? ""]);
+  }, [ready, selected]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    map.setTerrain(threeD ? { source: "terrain", exaggeration: 1.5 } : null);
+    map.easeTo({ pitch: threeD ? VIEW.pitch : 0, bearing: threeD ? VIEW.bearing : 0, duration: 900 });
+  }, [ready, threeD]);
+
+  // Slow orbit while idle; stops as soon as the user touches the map.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || !autoRotate || !threeD) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let raf = 0;
+    let last = performance.now();
+    let stopped = false;
+    const step = (t: number) => {
+      if (stopped) return;
+      const dt = t - last;
+      last = t;
+      if (!map.isMoving()) map.setBearing(map.getBearing() + dt * 0.004);
+      raf = requestAnimationFrame(step);
+    };
+    const stop = () => {
+      stopped = true;
+      cancelAnimationFrame(raf);
+    };
+    map.on("mousedown", stop);
+    map.on("touchstart", stop);
+    map.on("wheel", stop);
+    raf = requestAnimationFrame(step);
+    return () => {
+      stop();
+      map.off("mousedown", stop);
+      map.off("touchstart", stop);
+      map.off("wheel", stop);
+    };
+  }, [ready, autoRotate, threeD]);
+
+  if (failed) {
+    return (
+      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-300">
+        The 3D map could not start on this device ({failed}). The 2D map is available from the menu.
+      </div>
+    );
+  }
+  return <div ref={box} className="h-full w-full" aria-label="3D map of Balochistan" role="region" />;
+}
