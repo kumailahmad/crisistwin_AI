@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowRight, Megaphone, Phone, Radar, ShieldAlert, Sparkles } from "lucide-react";
+import { Activity, ArrowRight, LocateFixed, Megaphone, Phone, Radar, ShieldAlert, Sparkles } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useAsync } from "@/lib/hooks";
 import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
@@ -121,6 +121,8 @@ export function WelcomeHero() {
     return null;
   }, [hasGps, hereQ.data, chosen, allQ.data, t]);
 
+  // No place known yet: the weather tile asks for location (the browser shows its own permission prompt).
+  const askGps = !hasGps && !chosen && permission !== "denied" && permission !== "unsupported";
   const firstName = user?.full_name?.trim().split(/\s+/)[0];
   const ov = overviewQ.data;
 
@@ -133,7 +135,13 @@ export function WelcomeHero() {
         <Radar className="h-7 w-7 text-cyan-300" aria-hidden />
       ),
       value: place?.w ? (place.w.temperature_c === null ? "–" : `${Math.round(place.w.temperature_c)}°`) : t("Live"),
-      label: place?.w ? `${place.name} · ${t(place.w.condition)}` : t("Weather for your place"),
+      label: place?.w
+        ? `${place.name} · ${t(place.w.condition)}`
+        : askGps
+          ? locating
+            ? t("Locating…")
+            : t("Tap to show weather where you are")
+          : t("Weather for your place"),
     },
     {
       href: "/alerts",
@@ -206,20 +214,32 @@ export function WelcomeHero() {
       </div>
 
       <div className="grid grid-cols-1 gap-px border-t border-white/10 bg-white/10 sm:grid-cols-3">
-        {tiles.map((tile) => (
-          <Link
-            key={tile.href}
-            href={tile.href}
-            className="group flex items-center gap-3 bg-[#07101f]/80 px-5 py-3.5 backdrop-blur transition hover:bg-white/[0.06]"
-          >
-            <span className="shrink-0">{tile.icon}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-xl font-extrabold leading-none tabular-nums">{tile.value}</span>
-              <span className="mt-1 block truncate text-xs text-white/70">{tile.label}</span>
-            </span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-white/40 transition group-hover:translate-x-0.5 group-hover:text-white/80 rtl:rotate-180" aria-hidden />
-          </Link>
-        ))}
+        {tiles.map((tile, i) => {
+          const inner = (
+            <>
+              <span className="shrink-0">{tile.icon}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xl font-extrabold leading-none tabular-nums">{tile.value}</span>
+                <span className="mt-1 block truncate text-xs text-white/70">{tile.label}</span>
+              </span>
+              {i === 0 && askGps ? (
+                <LocateFixed className="h-5 w-5 shrink-0 text-cyan-300" aria-hidden />
+              ) : (
+                <ArrowRight className="h-4 w-4 shrink-0 text-white/40 transition group-hover:translate-x-0.5 group-hover:text-white/80 rtl:rotate-180" aria-hidden />
+              )}
+            </>
+          );
+          const cls = "group flex w-full items-center gap-3 bg-[#07101f]/80 px-5 py-3.5 text-start backdrop-blur transition hover:bg-white/[0.06]";
+          return i === 0 && askGps ? (
+            <button key={tile.href} type="button" onClick={() => void requestGps()} disabled={locating} className={cls}>
+              {inner}
+            </button>
+          ) : (
+            <Link key={tile.href} href={tile.href} className={cls}>
+              {inner}
+            </Link>
+          );
+        })}
       </div>
     </section>
   );

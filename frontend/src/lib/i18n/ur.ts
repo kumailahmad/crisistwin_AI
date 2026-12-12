@@ -337,4 +337,6 @@ export const UR: Record<string, string> = {
   "Verified report": "تصدیق شدہ رپورٹ",
   "Active alert": "فعال الرٹ",
   "Two fingers move the map. One finger scrolls the page.": "دو انگلیوں سے نقشہ ہلائیں۔ ایک انگلی سے صفحہ اسکرول کریں۔",
+  "Live location": "لائیو لوکیشن",
+  "Tap to show weather where you are": "اپنی جگہ کا موسم دیکھنے کے لیے ٹیپ کریں",
 };

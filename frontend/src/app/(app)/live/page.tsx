@@ -188,7 +188,7 @@ export default function LivePage() {
   const [scope, setScope] = useState<"here" | "all">("here");
 
   // ---- "My place": GPS (with permission) or the district the user picked. Never guessed. ----
-  const loc = useCitizenLocation(STATIC_DISTRICT_OPTIONS);
+  const loc = useCitizenLocation(STATIC_DISTRICT_OPTIONS, { live: true });
   const { permission, lat: gpsLat, lon: gpsLon, locating, requestGps } = loc;
   useEffect(() => {
     // Permission was already given earlier: refresh the fix without prompting again.
@@ -250,7 +250,12 @@ export default function LivePage() {
     };
   }, [placePoint?.lat, placePoint?.lon, quakes, mapIncidents, placeDistrictId, overviewQ.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const focus: MapFocus | null =
-    scope === "here" && placePoint ? { lat: placePoint.lat, lon: placePoint.lon, zoom: hasGps ? 14.2 : 9.2 } : null;
+    scope === "here" && placePoint
+      ? hasGps
+        ? // Follow a live position in ~1 km steps so the camera doesn't jump on every small move.
+          { lat: Math.round(placePoint.lat * 100) / 100, lon: Math.round(placePoint.lon * 100) / 100, zoom: 14.2 }
+        : { lat: placePoint.lat, lon: placePoint.lon, zoom: 9.2 }
+      : null;
   const hereFetchedAt = hasGps ? hereQ.data?.fetched_at : weatherQ.data?.fetched_at;
 
   const ranked = useMemo(() => {
@@ -312,7 +317,7 @@ export default function LivePage() {
         (hasPlace ? (
           <MyPlaceCard
             placeName={placeName || t("Your area")}
-            sourceLabel={hasGps ? t("Your location") : t("Your district")}
+            sourceLabel={hasGps ? (loc.tracking ? t("Live location") : t("Your location")) : t("Your district")}
             weather={placeWeather}
             loading={hasGps ? hereQ.loading : !weatherQ.data && !weatherQ.error}
             error={hasGps ? hereQ.error : weatherQ.error}
