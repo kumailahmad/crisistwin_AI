@@ -284,7 +284,46 @@ test("aiFailureReason gives a safe, specific reason", async () => {
   const { aiFailureReason } = await import("../server/ai");
   assert.match(aiFailureReason(new Error("groq/x: HTTP 401: Invalid API Key")), /key on the server was rejected/);
   assert.match(aiFailureReason(new Error("HTTP 429: Rate limit reached for tokens per minute")), /usage limit/);
-  assert.match(aiFailureReason(new Error("HTTP 404: The model `x` does not exist")), /model name/);
+  assert.match(aiFailureReason(new Error("HTTP 404: The model `x` does not exist")), /AI model.* is not available/);
   assert.match(aiFailureReason(new Error("HTTP 413: Request too large")), /larger than/);
   assert.doesNotMatch(aiFailureReason(new Error("HTTP 401 gsk_secret123")), /gsk_/);
+});
+
+test("a retired model falls back to an active model from the provider's own list", async () => {
+  const { OpenAiCompatibleAdapter, pickTextModel } = await import("../server/intelligence/providers/openaiCompatible");
+  const asked: string[] = [];
+  const fakeFetch = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/models")) {
+      return new Response(JSON.stringify({ data: [
+        { id: "whisper-large-v3", active: true },
+        { id: "openai/gpt-oss-20b", active: true },
+        { id: "openai/gpt-oss-120b", active: false },
+      ] }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    asked.push(body.model);
+    if (body.model === "old-model") {
+      return new Response(JSON.stringify({ error: { message: "The model `old-model` does not exist", code: "model_not_found" } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const a = new OpenAiCompatibleAdapter("groq", "https://fallback.test/v1", "k", fakeFetch);
+  const out = await a.generate(
+    { purpose: "assistant", messages: [{ role: "user", content: "hi" }] },
+    { model: "old-model", timeoutMs: 2000, maxRetries: 0 }
+  );
+  assert.equal(out.text, "ok");
+  assert.equal(out.model, "openai/gpt-oss-20b");
+  // Second call goes straight to the substitute.
+  await a.generate({ purpose: "assistant", messages: [{ role: "user", content: "hi" }] }, { model: "old-model", timeoutMs: 2000, maxRetries: 0 });
+  assert.deepEqual(asked, ["old-model", "openai/gpt-oss-20b", "openai/gpt-oss-20b"]);
+  assert.equal(pickTextModel(["whisper-large-v3", "llama-guard-4"], "x"), null);
+});
+
+test("failure reason names the missing model", async () => {
+  const { aiFailureReason } = await import("../server/ai");
+  assert.match(
+    aiFailureReason(new Error("All AI providers failed (groq/llama-3.3-70b-versatile: HTTP 404: model not found)")),
+    /"llama-3.3-70b-versatile" is not available/
+  );
 });
