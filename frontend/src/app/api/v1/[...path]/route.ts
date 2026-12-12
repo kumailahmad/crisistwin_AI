@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { after, NextRequest, NextResponse } from "next/server";
 import { assess as runRiskAssess } from "@/lib/demo/riskEngine";
-import { AIFailure, AIUnavailable, callAi, overridesFromAiConfig, resolveProvider, streamAi } from "@/lib/server/ai";
+import { AIFailure, AIUnavailable, aiFailureReason, callAi, overridesFromAiConfig, resolveProvider, streamAi } from "@/lib/server/ai";
 import { STATIC_DISTRICTS } from "@/lib/data/districtsStatic";
 import {
   LOGGED_IN_HINT_COOKIE,
@@ -2542,7 +2542,7 @@ async function handleInner(
                 created_at: new Date().toISOString(),
               });
               if (store.aiLogs.length > 500) store.aiLogs.length = 500;
-              controller.enqueue(enc.encode(`data: ${JSON.stringify({ error: "The AI provider could not answer right now. Please try again." })}\n\n`));
+              controller.enqueue(enc.encode(`data: ${JSON.stringify({ error: `The AI provider could not answer right now (${aiFailureReason(e)}). Please try again.` })}\n\n`));
             } finally {
               controller.close();
               await saveStoreAsync(store, { scopes: ["aiLogs"] }).catch(() => {});
@@ -2580,7 +2580,7 @@ async function handleInner(
           await saveStoreAsync(store, { scopes: ["aiLogs"] });
         });
         if (e instanceof AIUnavailable) return err(503, msg);
-        if (e instanceof AIFailure) return err(502, "The AI provider could not answer right now. Please try again.");
+        if (e instanceof AIFailure) return err(502, `The AI provider could not answer right now (${aiFailureReason(e)}). Please try again.`);
         return err(500, "Internal server error");
       }
     }
@@ -2632,7 +2632,7 @@ async function handleInner(
         await saveStoreAsync(store, { scopes: ["aiLogs"] });
       });
       if (e instanceof AIUnavailable) return err(503, msg);
-      if (e instanceof AIFailure) return err(502, "The AI provider could not answer right now. Please try again.");
+      if (e instanceof AIFailure) return err(502, `The AI provider could not answer right now (${aiFailureReason(e)}). Please try again.`);
       return err(500, "Internal server error");
     }
   }
