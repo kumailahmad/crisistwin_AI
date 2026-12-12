@@ -34,11 +34,15 @@ export interface DbStatus {
 }
 
 const SCHEMA_VERSION = 3;
+/** How long to skip database attempts after a failed load (fast fallback instead of piling up timeouts). */
+const DB_RETRY_AFTER_MS = 20_000;
 
 const g = globalThis as unknown as {
   __ctPgPool?: Pool | null;
   __ctPgPoolKey?: string;
   __ctDbStatus?: DbStatus;
+  __ctDbDownUntil?: number;
+  __ctDbDownError?: string | null;
   __ctReadyPools?: WeakSet<Pool>;
   __ctSchemaVersion?: number;
   __ctSchemaInFlight?: WeakMap<Pool, Promise<void>>;
@@ -236,7 +240,7 @@ function getPool(): Pool | null {
     connectionString: dbUrl,
     max: maxConn,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 8_000,
+    connectionTimeoutMillis: 5_000,
     statement_timeout: 15_000,
     ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   });
@@ -276,8 +280,9 @@ async function ensureSchema(pool: Pool): Promise<void> {
             WHERE table_schema = 'public' AND table_name = 'ct_app_state' AND column_name = 'version'
           )
         ) AS ready
-      `)
-      .catch(() => null);
+      `);
+    // No .catch here on purpose: a connection/timeout failure must not fall through into the
+    // full migration, which doubled every request's wait while the database was unreachable.
     if (checkRes?.rows[0]?.ready) {
       g.__ctSchemaVersion = SCHEMA_VERSION;
       ready.add(pool);
@@ -285,6 +290,7 @@ async function ensureSchema(pool: Pool): Promise<void> {
     }
 
     await pool.query(`
+    SET lock_timeout = '5s';
     CREATE TABLE IF NOT EXISTS ct_app_state (
       id TEXT PRIMARY KEY,
       payload JSONB NOT NULL,
@@ -768,6 +774,9 @@ export async function fetchRemoteAppStateVersion(): Promise<{
       return { version: null, updatedAt: null, connected: false };
     }
   }
+  if ((g.__ctDbDownUntil ?? 0) > Date.now()) {
+    return { version: null, updatedAt: null, connected: false };
+  }
   try {
     await ensureSchema(pool);
     const res = await pool.query<{ version: string | number; updated_at: string }>(
@@ -775,12 +784,15 @@ export async function fetchRemoteAppStateVersion(): Promise<{
       ["primary"]
     );
     const row = res.rows[0];
+    g.__ctDbDownUntil = 0;
     return {
       version: row ? Number(row.version) : 0,
       updatedAt: row?.updated_at ?? null,
       connected: true,
     };
-  } catch {
+  } catch (err) {
+    g.__ctDbDownUntil = Date.now() + DB_RETRY_AFTER_MS;
+    g.__ctDbDownError = redactDbError(err);
     return { version: null, updatedAt: null, connected: false };
   }
 }
@@ -810,6 +822,19 @@ export async function initAndLoadPostgresStore(): Promise<{
 
   const { mode } = classifyDatabaseUrl(process.env.DATABASE_URL);
   const label = mode === "supabase-postgres" ? "Supabase PostgreSQL" : "PostgreSQL";
+  // Circuit breaker: while the database is known to be unreachable, answer at once with the
+  // fallback instead of making every request wait for another connection timeout.
+  const downUntil = g.__ctDbDownUntil ?? 0;
+  if (downUntil > Date.now()) {
+    const status: DbStatus = {
+      mode,
+      connected: false,
+      provider_label: label,
+      error: g.__ctDbDownError ?? "Database unreachable; retrying shortly.",
+    };
+    g.__ctDbStatus = status;
+    return { store: null, status, version: 0, updatedAt: null };
+  }
   try {
     await ensureSchema(pool);
     const res = await pool.query<{ payload: SerializedStorePayload; version: string | number; updated_at: string }>(
@@ -895,6 +920,7 @@ export async function initAndLoadPostgresStore(): Promise<{
       updatedAt,
     };
     g.__ctDbStatus = status;
+    g.__ctDbDownUntil = 0;
     return { store: loaded, status, version, updatedAt };
   } catch (err) {
     const status: DbStatus = {
@@ -904,6 +930,9 @@ export async function initAndLoadPostgresStore(): Promise<{
       error: redactDbError(err),
     };
     g.__ctDbStatus = status;
+    g.__ctDbDownUntil = Date.now() + DB_RETRY_AFTER_MS;
+    g.__ctDbDownError = status.error;
+    console.error("[db] load failed; backing off", status.error);
     return { store: null, status, version: 0, updatedAt: null };
   }
 }

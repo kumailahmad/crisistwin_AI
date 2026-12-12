@@ -498,7 +498,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="flex items-center gap-3 border-b border-[#DC454D]/30 bg-[#DC454D]/10 px-4 py-2 text-sm text-[#991b1b] dark:text-red-200 lg:px-8"
         >
           <WifiOff className="h-4 w-4 shrink-0" />
-          <span>You appear to be offline. Drafts are saved locally until connectivity returns.</span>
+          <span>
+            {typeof navigator !== "undefined" && !navigator.onLine
+              ? "You appear to be offline. Drafts are saved locally until connectivity returns."
+              : "The CrisisTwin server is not responding right now. Your internet looks fine; this is a server problem. Drafts are saved locally."}
+          </span>
           <button onClick={() => window.location.reload()} className="ml-auto text-xs font-semibold underline">
             Reload
           </button>

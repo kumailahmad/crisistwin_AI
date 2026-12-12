@@ -47,9 +47,18 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
       await new Promise((r) => setTimeout(r, 600));
       res = await attempt();
     }
-  } catch {
+  } catch (e) {
     if (typeof window !== "undefined") window.dispatchEvent(new Event("ct:offline"));
-    throw new ApiError(0, "Cannot reach the backend. Check that the API is running, then retry.");
+    const deviceOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const timedOut = e instanceof DOMException && e.name === "AbortError";
+    throw new ApiError(
+      0,
+      deviceOffline
+        ? "You are offline. Check your internet connection, then retry."
+        : timedOut
+          ? "The server took too long to answer (over 20 seconds). It may be waiting on the database. Please retry shortly."
+          : "Cannot reach the CrisisTwin server right now. Please retry shortly."
+    );
   }
   if (typeof window !== "undefined") window.dispatchEvent(new Event("ct:online"));
   if (res.status === 401 && !path.startsWith("/auth/login")) {
