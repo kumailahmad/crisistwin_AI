@@ -76,6 +76,12 @@ export function boundAiPrompt(prompt: string, maxChars = MAX_AI_PROMPT_CHARS): s
  * Short, safe reason for a failed AI call, for the person using the assistant and for admins.
  * Built from the provider's status and error text; never includes keys or the prompt.
  */
+function modelName(raw: string): string {
+  // Engine summaries look like "provider/model-name: HTTP 404 ..."; model names are not secret.
+  const m = raw.match(/\b(?:groq|gemini|openai_compatible)\/([\w.\-/:]+?):\s/);
+  return m ? ` "${m[1].slice(0, 80)}"` : "";
+}
+
 export function aiFailureReason(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   const m = raw.toLowerCase();
@@ -86,7 +92,7 @@ export function aiFailureReason(err: unknown): string {
   if (/\b429\b|rate limit|rate_limit|tokens per (minute|day)|quota|resource_exhausted/.test(m))
     return "the AI provider's usage limit was reached; try again in a minute";
   if (/\b404\b|model_not_found|does not exist|decommissioned|not found|no longer supported/.test(m))
-    return "the AI model name is not available; check GROQ_TEXT_MODEL or the AI settings";
+    return `the AI model${modelName(raw)} is not available; check GROQ_TEXT_MODEL or the AI settings`;
   if (/\b400\b|invalid_request|unsupported|invalid/.test(m)) return "the AI provider rejected the request (HTTP 400)";
   if (/timeout|timed out|aborted|etimedout|econn|fetch failed|network/.test(m)) return "the AI provider did not respond in time";
   if (/empty response|finish_reason=length|token budget/.test(m)) return "the AI model returned an empty answer";
