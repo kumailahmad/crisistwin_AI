@@ -225,6 +225,11 @@ function baseStyle(): StyleSpecification {
 
 const VIEW = { center: [66.1, 28.4] as [number, number], pitch: 52, bearing: -14 };
 
+/** Zoom that shows the whole province in a box of this width (390 px phone ≈ 4.35). */
+export function provinceZoom(width: number): number {
+  return Math.min(5.8, Math.max(4.1, 4.35 + Math.log2(Math.max(200, width) / 390)));
+}
+
 export default function Balochistan3DMap({
   weather,
   quakes,
@@ -237,6 +242,8 @@ export default function Balochistan3DMap({
   autoRotate,
   focus = null,
   userPoint = null,
+  expanded = false,
+  round = false,
 }: {
   weather: DistrictWeather[];
   quakes: Earthquake[];
@@ -251,6 +258,10 @@ export default function Balochistan3DMap({
   focus?: MapFocus | null;
   /** Approximate user position, drawn as a pulsing dot. */
   userPoint?: { lat: number; lon: number } | null;
+  /** Full-screen mode: the map takes every gesture. Otherwise one finger scrolls the page. */
+  expanded?: boolean;
+  /** Drawn inside a circle: no corner controls (they would be clipped). */
+  round?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -260,6 +271,25 @@ export default function Balochistan3DMap({
   const [failed, setFailed] = useState<string | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const roundRef = useRef(round);
+  roundRef.current = round;
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+
+  // Full screen: give the map every gesture; inline: let the page scroll.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (expanded) map.cooperativeGestures.disable();
+    else map.cooperativeGestures.enable();
+    const id = window.setTimeout(() => {
+      map.resize();
+      if (!focusRef.current) map.easeTo({ zoom: provinceZoom(box.current?.clientWidth ?? window.innerWidth), center: VIEW.center, duration: 600 });
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [expanded, ready]);
 
   // Create the map once.
   useEffect(() => {
@@ -267,7 +297,7 @@ export default function Balochistan3DMap({
     let map: MlMap | null = null;
     (async () => {
       try {
-        const [{ Map, NavigationControl, AttributionControl, setWorkerUrl, getVersion }, districts, province] = await Promise.all([
+        const [{ Map, NavigationControl, setWorkerUrl, getVersion }, districts, province] = await Promise.all([
           import("maplibre-gl"),
           fetch("/data/districts.geojson").then((r) => r.json() as Promise<GeoJSON.FeatureCollection>),
           fetch("/data/balochistan.geojson").then((r) => r.json() as Promise<GeoJSON.Feature>),
@@ -277,21 +307,33 @@ export default function Balochistan3DMap({
         setWorkerUrl(`/vendor/maplibre-gl-worker.mjs?v=${getVersion()}`);
         geo.current = { districts, province };
         const mobile = window.innerWidth < 640;
+        const urdu = document.documentElement.lang === "ur";
         map = new Map({
           container: box.current,
           style: baseStyle(),
           center: VIEW.center,
-          zoom: mobile ? 4.35 : 5.6,
+          zoom: provinceZoom(box.current.clientWidth),
           pitch: VIEW.pitch,
           bearing: VIEW.bearing,
           maxPitch: 75,
           minZoom: 4,
           maxZoom: 13,
+          // Credits are shown under the map by the page (a round map would clip them).
           attributionControl: false,
+          // One finger / plain mouse wheel scrolls the page; two fingers / Ctrl+wheel move the map.
+          cooperativeGestures: !expandedRef.current,
+          locale: urdu
+            ? {
+                "CooperativeGesturesHandler.WindowsHelpText": "نقشہ زوم کرنے کے لیے Ctrl دبا کر اسکرول کریں",
+                "CooperativeGesturesHandler.MacHelpText": "نقشہ زوم کرنے کے لیے ⌘ دبا کر اسکرول کریں",
+                "CooperativeGesturesHandler.MobileHelpText": "نقشہ ہلانے کے لیے دو انگلیاں استعمال کریں",
+              }
+            : {
+                "CooperativeGesturesHandler.MobileHelpText": "Use two fingers to move the map, or tap Full screen",
+              },
         });
         // Phones use pinch / two-finger gestures; the button stack would cover the layer toolbar.
-        if (!mobile) map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
-        map.addControl(new AttributionControl({ compact: true }), "bottom-right");
+        if (!mobile && !roundRef.current) map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
         map.on("load", () => {
           if (cancelled || !map) return;
           (map.getSource("province") as GeoJSONSource).setData(province);
@@ -422,10 +464,9 @@ export default function Balochistan3DMap({
     const map = mapRef.current;
     if (!ready || !map) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const mobile = window.innerWidth < 640;
     const target = focus
       ? { center: [focus.lon, focus.lat] as [number, number], zoom: focus.zoom, pitch: threeD ? 62 : 0, bearing: threeD ? -24 : 0 }
-      : { center: VIEW.center, zoom: mobile ? 4.35 : 5.6, pitch: threeD ? VIEW.pitch : 0, bearing: threeD ? VIEW.bearing : 0 };
+      : { center: VIEW.center, zoom: provinceZoom(box.current?.clientWidth ?? window.innerWidth), pitch: threeD ? VIEW.pitch : 0, bearing: threeD ? VIEW.bearing : 0 };
     if (reduce) map.jumpTo(target);
     else map.flyTo({ ...target, duration: 2600, essential: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps

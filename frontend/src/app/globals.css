@@ -239,3 +239,9 @@ html[lang="ur"] [class*="tracking-[0."]:not(.font-mono) {
 html[lang="ur"] .uppercase {
   text-transform: none;
 }
+
+/* Full-screen live map: hide the app header and bottom tabs so nothing sits above the map. */
+body.ct-map-full header,
+body.ct-map-full nav[aria-label="Mobile navigation"] {
+  display: none !important;
+}
