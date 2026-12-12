@@ -308,13 +308,27 @@ export const assistant = {
     const t = getToken();
     if (t) h.set("Authorization", `Bearer ${t}`);
 
-    const r = await fetch(`${API_URL}/assistant/chat`, {
-      method: "POST",
-      headers: h,
-      credentials: "include",
-      body: JSON.stringify({ ...b, stream: true }),
-      signal,
-    });
+    // If the streaming request fails at the network level (proxy, extension or HTTP/2 issue),
+    // fall back once to a normal JSON request instead of showing "Failed to fetch".
+    const nonStreaming = async (): Promise<ChatReply> => {
+      const reply = await assistant.chat(b);
+      if (reply.reply) onDelta(reply.reply);
+      return reply;
+    };
+
+    let r: Response;
+    try {
+      r = await fetch(`${API_URL}/assistant/chat`, {
+        method: "POST",
+        headers: h,
+        credentials: "include",
+        body: JSON.stringify({ ...b, stream: true }),
+        signal,
+      });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      return nonStreaming();
+    }
 
     if (!r.ok) {
       let detail = r.statusText || `Request failed (${r.status})`;
@@ -385,6 +399,10 @@ export const assistant = {
         for (const line of lines) processLine(line);
       }
       if (buffer.trim()) processLine(buffer);
+    } catch (e) {
+      // A dropped connection before any text arrived: retry without streaming.
+      if (e instanceof TypeError && !fullReply && !signal?.aborted) return nonStreaming();
+      throw e;
     } finally {
       reader.releaseLock();
     }
