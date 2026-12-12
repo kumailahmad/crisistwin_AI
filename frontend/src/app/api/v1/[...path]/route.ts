@@ -73,6 +73,8 @@ import type {
 } from "@/lib/types";
 
 export const runtime = "nodejs";
+// AI calls can take up to ~35 s with fallback; keep the function alive past the platform default.
+export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 const SIM_ASSUMPTIONS = [
@@ -2469,7 +2471,9 @@ async function handleInner(
           headers: {
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
-            Connection: "keep-alive",
+            // No "Connection" header: it is connection-specific and forbidden in HTTP/2, which
+            // Vercel serves; browsers can reject the response with a protocol error.
+            "X-Accel-Buffering": "no",
           },
         });
       } catch (e) {
