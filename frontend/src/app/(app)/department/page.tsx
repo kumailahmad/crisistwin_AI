@@ -263,7 +263,7 @@ export default function DepartmentPortalPage() {
                   <IncidentTypeLabel type={a.incident_type} />
                 </p>
                 <p className="mt-1 line-clamp-2 text-sm text-slate-300">
-                  {inc?.description ?? t("Incident details unavailable.")}
+                  {inc ? t(inc.description) : t("Incident details unavailable.")}
                 </p>
 
                 {inc?.ai_image_summary && (
@@ -311,7 +311,7 @@ export default function DepartmentPortalPage() {
                 )}
                 <ReportDoubts doubts={selected.incident.doubts} />
                 {!selected.incident.voice && (
-                  <p className="whitespace-pre-wrap text-slate-200">{selected.incident.description}</p>
+                  <p className="whitespace-pre-wrap text-slate-200">{t(selected.incident.description)}</p>
                 )}
                 {selected.incident.media.length > 0 && (
                   <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">

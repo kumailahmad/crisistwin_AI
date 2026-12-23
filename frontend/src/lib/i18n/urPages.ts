@@ -339,6 +339,10 @@ export const UR_PAGES: Record<string, string> = {
   "What was said": "کیا کہا گیا",
   "In Urdu": "اردو میں",
   "In English": "انگریزی میں",
+  "Voice report in Urdu. Listen to the recording.": "اردو میں آواز والی رپورٹ۔ ریکارڈنگ سنیں۔",
+  "Voice report in Pashto. Listen to the recording.": "پشتو میں آواز والی رپورٹ۔ ریکارڈنگ سنیں۔",
+  "Voice report in Balochi. Listen to the recording.": "بلوچی میں آواز والی رپورٹ۔ ریکارڈنگ سنیں۔",
+  "Voice report in English. Listen to the recording.": "انگریزی میں آواز والی رپورٹ۔ ریکارڈنگ سنیں۔",
   "Written by AI and may be wrong. Listen to the recording before acting.": "یہ AI نے لکھا ہے اور غلط ہو سکتا ہے۔ کارروائی سے پہلے ریکارڈنگ سنیں۔",
   "AI could not understand this recording. Please listen to it.": "AI یہ ریکارڈنگ نہیں سمجھ سکا۔ براہ کرم خود سنیں۔",
 
