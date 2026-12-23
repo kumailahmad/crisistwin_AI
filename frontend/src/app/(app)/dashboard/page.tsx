@@ -13,6 +13,6 @@ export const metadata: Metadata = {
 };
 
 export default async function DashboardPage() {
-  const initialAlerts = await getPublicAlertsCached().catch(() => []);
+  const initialAlerts = await getPublicAlertsCached().catch(() => undefined);
   return <CitizenDashboard initialAlerts={initialAlerts} />;
 }

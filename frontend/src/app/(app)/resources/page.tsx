@@ -37,6 +37,7 @@ import {
   VerifiedBadge,
   useToast,
 } from "@/components/ui";
+import { PdmaContact } from "@/components/citizen/PdmaContact";
 import { useT } from "@/lib/i18n/LanguageContext";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { cn } from "@/lib/cn";
@@ -492,6 +493,8 @@ function GetHelpContent() {
               {t(contactsQuery.data?.disclaimer ?? "Numbers below are copied from published official and public sources.")}
             </p>
           </div>
+
+          <PdmaContact />
 
           <div>
             <h2 className="mb-3 text-base font-bold text-ct-text">{t("National & Provincial Helplines")}</h2>

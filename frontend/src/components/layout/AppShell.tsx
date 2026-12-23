@@ -194,7 +194,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       className={cn(
         "min-h-screen flex flex-col overflow-x-clip",
         isFullScreenChat && "h-dvh overflow-hidden",
-        isHome && "lg:h-dvh lg:overflow-hidden",
+        isHome && "h-dvh overflow-hidden",
         isTechnicalDark && "dark ct-command-surface"
       )}
     >
@@ -336,7 +336,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Top Navigation Bar — Logo on Left, 5 Citizen Items Centered, Controls + Menu on Far Right */}
       {!isFullScreenChat && (
-      <header className="sticky top-0 z-[900] border-b border-ct-border bg-ct-surface/95 backdrop-blur">
+      <header className="sticky top-0 z-[900] border-b border-ct-border bg-ct-surface">
         <div className="mx-auto flex h-14 max-w-[1400px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-8">
           <div className="flex min-w-0 items-center">
             {isAdminZone ? (
@@ -522,16 +522,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       ) : (
-        <div className={cn("min-w-0 flex-1 pb-20 lg:pb-8", isHome && "flex flex-col pb-20 lg:min-h-0 lg:pb-3")}>
+        <div className={cn(
+            "min-w-0 flex-1",
+            // Home fills exactly one screen; it scrolls inside only when the screen is very short.
+            isHome ? "flex min-h-0 flex-col overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom,0px))] lg:pb-0" : "pb-20 lg:pb-8"
+          )}>
           <main
             id="main"
             tabIndex={-1}
             className={cn(
-              "mx-auto w-full max-w-[1320px] px-4 py-5 outline-none lg:px-8",
-              isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col lg:py-4"
+              "mx-auto w-full max-w-[1320px] outline-none lg:px-8",
+              isHome ? "flex flex-1 flex-col px-3 py-2.5 sm:px-4 lg:py-5" : "px-4 py-5"
             )}
           >
-            <div className={cn(isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col")}>
+            <div className={cn(isHome && "flex flex-1 flex-col")}>
               {children}
             </div>
           </main>
@@ -542,7 +546,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {!isAdminZone && !isDepartmentZone && !isFullScreenChat && (
         <nav
           aria-label={t("Mobile navigation")}
-          className="no-print pb-safe fixed bottom-0 left-0 right-0 z-[1400] grid h-16 grid-cols-5 border-t border-ct-border bg-ct-surface/95 backdrop-blur-md lg:hidden"
+          className="no-print pb-safe fixed bottom-0 left-0 right-0 z-[1400] grid h-[calc(4rem+env(safe-area-inset-bottom,0px))] grid-cols-5 border-t border-ct-border bg-ct-surface lg:hidden"
         >
           {CITIZEN_NAV.map((item) => {
             const Icon = item.icon;

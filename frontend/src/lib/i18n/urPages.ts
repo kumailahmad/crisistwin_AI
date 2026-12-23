@@ -40,7 +40,7 @@ export const UR_PAGES: Record<string, string> = {
   // PDMA contact
   "PDMA Balochistan": "پی ڈی ایم اے بلوچستان",
   "Provincial Disaster Management Authority": "صوبائی ادارہ برائے آفات",
-  "Call PDMA": "پی ڈی ایم اے کو کال",
+  "Call PDMA": "پی ڈی ایم اے کال",
   "Control room": "کنٹرول روم",
   Office: "دفتر",
   Fax: "فیکس",
@@ -561,4 +561,6 @@ export const UR_PAGES: Record<string, string> = {
   "Reason (min 5 characters)": "وجہ (کم از کم 5 حروف)",
   "Explain what changed or appears inaccurate": "کیا بدلا یا کیا غلط ہے",
   "Submit Flag": "بھیجیں",
+  "Alerts could not be loaded": "الرٹس نہیں کھل سکے",
+  "Loading alerts…": "الرٹس کھل رہے ہیں…",
 };
