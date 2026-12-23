@@ -1,4 +1,5 @@
 "use client";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -95,6 +96,7 @@ export function PhotoPicker({
   onRemove: (id: string) => void;
   onError: (m: string) => void;
 }) {
+  const { t } = useT();
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
@@ -175,7 +177,7 @@ export function PhotoPicker({
         <div className="space-y-1">
           <p className="font-semibold">{EVIDENCE_POLICY_NOTICE}</p>
           <p className="text-ct-muted">
-            Accepted formats: JPG, JPEG, PNG, WEBP · Max {maxImages} photos · Up to {maxMb} MB each · Metadata stripped automatically.
+            {t("Accepted formats: JPG, JPEG, PNG, WEBP · Max")} {maxImages} {t("photos · Up to")} {maxMb} {t("MB each · Metadata stripped automatically.")}
           </p>
         </div>
       </div>
@@ -188,7 +190,7 @@ export function PhotoPicker({
           onClick={() => cameraInput.current?.click()}
         >
           <Camera className="h-4 w-4 text-[#0b8a99] dark:text-[#21C7D9]" />
-          Use Phone Camera
+          {t("Use Phone Camera")}
         </Button>
         <Button
           type="button"
@@ -197,12 +199,12 @@ export function PhotoPicker({
           onClick={() => galleryInput.current?.click()}
         >
           <Upload className="h-4 w-4 text-[#0b8a99] dark:text-[#21C7D9]" />
-          Upload Crisis Evidence ({items.length}/{maxImages})
+          {t("Upload Crisis Evidence (")}{items.length}/{maxImages})
         </Button>
         {checkingCount > 0 && (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0b8a99] dark:text-[#21C7D9]">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Checking {checkingCount} photo(s) — you can continue to the next step while checks finish.
+            {t("Checking")} {checkingCount} {t("photo(s) — you can continue to the next step while checks finish.")}
           </span>
         )}
       </div>
@@ -212,7 +214,7 @@ export function PhotoPicker({
           role="alert"
           className="rounded-xl border border-[#DC454D]/45 bg-[#DC454D]/10 px-3.5 py-2.5 text-xs font-medium text-[#b91c25] dark:text-red-200"
         >
-          {rejectedCount} selected photo(s) failed crisis evidence verification. Replace or remove rejected photo(s) before submitting.
+          {rejectedCount} {t("selected photo(s) failed crisis evidence verification. Replace or remove rejected photo(s) before submitting.")}
         </div>
       )}
 
@@ -269,28 +271,28 @@ export function PhotoPicker({
                       {item.originalName}
                     </p>
                     {item.status === "checking" && (
-                      <p className="text-xs text-ct-muted">Validating image format, stripping EXIF, and checking crisis evidence…</p>
+                      <p className="text-xs text-ct-muted">{t("Validating image format, stripping EXIF, and checking crisis evidence…")}</p>
                     )}
                     {item.status === "verified" && (
                       <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                        {item.verification?.reason || "Crisis evidence matches the selected emergency type."}
+                        {item.verification?.reason || t("Crisis evidence matches the selected emergency type.")}
                       </p>
                     )}
                     {item.status === "rejected" && (
                       <p className="text-xs font-medium text-[#b91c25] dark:text-red-300">
-                        {item.message || "This image does not appear to show crisis-related evidence."}
+                        {item.message || t("This image does not appear to show crisis-related evidence.")}
                       </p>
                     )}
                     {(item.status === "requires_admin_review" || item.status === "pending_review") && (
                       <p className="text-xs text-amber-700 dark:text-amber-300">
-                        {item.message || "Please upload a clear photo of the reported emergency."}
+                        {item.message || t("Please upload a clear photo of the reported emergency.")}
                       </p>
                     )}
                   </div>
 
                   <div className="flex items-center justify-between gap-2 border-t border-ct-border pt-2">
                     <span className="text-[11px] text-ct-muted tabular-nums">
-                      {(item.file.size / 1024).toFixed(0)} KB
+                      {(item.file.size / 1024).toFixed(0)} {t("KB")}
                       {item.verification?.ai_available && item.verification.confidence > 0
                         ? ` · ${Math.round(item.verification.confidence * 100)}% match`
                         : ""}
@@ -307,7 +309,7 @@ export function PhotoPicker({
                         }}
                       >
                         <RefreshCw className="h-3 w-3" />
-                        Replace
+                        {t("Replace")}
                       </Button>
                       <Button
                         type="button"
@@ -315,7 +317,7 @@ export function PhotoPicker({
                         variant="ghost"
                         onClick={() => onRemove(item.id)}
                       >
-                        Remove
+                        {t("Remove")}
                       </Button>
                     </div>
                   </div>
@@ -332,8 +334,8 @@ export function PhotoPicker({
           className="flex min-h-[140px] w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ct-border bg-ct-soft/50 p-6 text-xs text-ct-muted transition hover:border-[#21C7D9] hover:text-ct-text"
         >
           <ImagePlus className="h-7 w-7 text-[#0b8a99] dark:text-[#21C7D9]" />
-          <span className="font-semibold text-ct-text">Optional: Add up to {maxImages} crisis evidence photos</span>
-          <span>Photos are verified for emergency relevance and stripped of EXIF location metadata before saving.</span>
+          <span className="font-semibold text-ct-text">{t("Optional: Add up to")} {maxImages} {t("crisis evidence photos")}</span>
+          <span>{t("Photos are verified for emergency relevance and stripped of EXIF location metadata before saving.")}</span>
         </button>
       )}
 
@@ -378,6 +380,7 @@ export function EvidencePhoto({
   onOpen?: (src: string) => void;
   showStatusBadge?: boolean;
 }) {
+  const { t } = useT();
   const [src, setSrc] = useState<string | null>(media.local ?? null);
   const [err, setErr] = useState(false);
 
@@ -407,8 +410,8 @@ export function EvidencePhoto({
         <Clock className="h-4 w-4" />
         <span>
           {media.verification_status === "rejected" || media.verification_status === "admin_rejected"
-            ? "Rejected photo"
-            : "Photo unavailable"}
+            ? t("Rejected photo")
+            : t("Photo unavailable")}
         </span>
       </div>
     );
@@ -421,7 +424,7 @@ export function EvidencePhoto({
       className="group relative block aspect-square overflow-hidden rounded-lg border border-ct-border"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="Evidence photo" className="h-full w-full object-cover transition group-hover:scale-105" />
+      <img src={src} alt={t("Evidence photo")} className="h-full w-full object-cover transition group-hover:scale-105" />
       {showStatusBadge && media.verification_status && (
         <span className="absolute bottom-1 left-1 right-1 truncate rounded bg-[#0B1424]/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
           {badge.label}

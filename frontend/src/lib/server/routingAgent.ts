@@ -16,6 +16,7 @@ import {
 import { pointInGeometry } from "./geo";
 import { getIntelligenceEngine, parseModelOverride, type EngineOverrides, type IntelligenceEngine } from "./intelligence";
 import { invalidateCache } from "./responseCache";
+import { autoCancelReport, screenReport } from "./screening";
 import { evaluateRoutingRules, findEscalationCandidates } from "./routingEngine";
 import {
   addAudit,
@@ -33,6 +34,7 @@ import {
   departmentReached,
   isDirectVoiceReport,
   voiceDispatchBlockers,
+  voiceFallbackDepartment,
   voiceNeedsAnalysis,
   withVoiceFallback,
 } from "./voiceReports";
@@ -991,6 +993,8 @@ export async function runIncidentIntelligencePipeline(
   if (direct) inc.routing_recommendation = withVoiceFallback(store, inc.routing_recommendation);
   const rec = inc.routing_recommendation;
   const blockers = direct ? voiceDispatchBlockers(inc) : autoRouteBlockers(store, inc);
+  const screening = screenReport(store, inc, inc.ai_assessment?.text ?? null);
+  inc.ai_doubts = screening.doubts;
 
   const baseLog = {
     idempotency_key: idempotencyKey,
@@ -1003,6 +1007,22 @@ export async function runIncidentIntelligencePipeline(
     matched_rule_id: rec.rule_id,
     matched_rule_name: rec.rule_name,
   };
+
+  // A restored report keeps its auto_cancel record, so it is never cancelled a second time.
+  if (screening.cancel && cfg.auto_cancel_invalid !== false && !inc.auto_cancel) {
+    autoCancelReport(store, inc, screening.cancel, rec.department_id ?? voiceFallbackDepartment(store)?.id ?? null);
+    pushExecutionLog(store, inc, {
+      ...baseLog,
+      status: "completed",
+      assigned_department_id: null,
+      assigned_department_name: null,
+      duration_ms: Date.now() - startMs,
+      error_message: inc.admin_note ?? null,
+    });
+    inc.processing_lock_at = null;
+    await save(["incidents", "agent", "audit"]);
+    return { status: "completed", workflow: "rejected", note: inc.admin_note ?? "Cancelled automatically." };
+  }
 
   if (blockers.length > 0) {
     inc.workflow_status = rec.department_id ? "awaiting_verification" : "unassigned";
@@ -1104,6 +1124,7 @@ async function finishVoiceTranscript(
     return { status: "ai_failed", error: res.error, retryable: res.retryable };
   }
   const text = res.text;
+  inc.ai_doubts = screenReport(store, inc, text).doubts;
   if (text && text.incident_category && text.confidence >= store.agentConfig.confidence_threshold) {
     if (inc.type === "other") inc.type = toIncidentType(text.incident_category);
     inc.ai_analysis_status = "completed";

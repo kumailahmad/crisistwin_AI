@@ -32,6 +32,7 @@ import {
   Select,
   useToast,
 } from "@/components/ui";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useAsync } from "@/lib/hooks";
 import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
@@ -40,6 +41,7 @@ import { INCIDENT_TYPES, STATUS_LABEL, type IncidentStatus } from "@/lib/types";
 import { useTheme } from "@/lib/theme/ThemeContext";
 
 export default function ProfilePage() {
+  const { t } = useT();
   const { user, refreshUser, continueAsGuest, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const router = useRouter();
@@ -97,7 +99,7 @@ export default function ProfilePage() {
       });
       loc.setSelectedDistrictId(nextDist);
       await refreshUser();
-      toast("ok", "Profile & preferences saved");
+      toast("ok", t("Profile & preferences saved"));
     } catch (err) {
       toast("err", (err as Error).message);
     } finally {
@@ -112,7 +114,7 @@ export default function ProfilePage() {
       await auth.verifyEmail(verifyCode.trim());
       await refreshUser();
       setVerifyCode("");
-      toast("ok", "Email verified");
+      toast("ok", t("Email verified"));
     } catch (err) {
       toast("err", (err as Error).message);
     } finally {
@@ -127,7 +129,7 @@ export default function ProfilePage() {
       await users.changePassword({ current_password: curPw, new_password: newPw });
       setCurPw("");
       setNewPw("");
-      toast("ok", "Password updated");
+      toast("ok", t("Password updated"));
     } catch (err) {
       toast("err", (err as Error).message);
     } finally {
@@ -142,11 +144,11 @@ export default function ProfilePage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
-        title="Account & Settings"
+        title={t("Account & Settings")}
         subtitle={
           user
-            ? "Manage your district alerts, location sharing, display theme, and account security."
-            : "Guest access is active. Manage your district location, theme, report tracking, or optionally sign in."
+            ? t("Manage your district alerts, location sharing, display theme, and account security.")
+            : t("Guest access is active. Manage your district location, theme, report tracking, or optionally sign in.")
         }
         actions={
           user ? (
@@ -158,7 +160,7 @@ export default function ProfilePage() {
                 router.replace("/");
               }}
             >
-              <LogOut className="h-3.5 w-3.5" /> Sign out
+              <LogOut className="h-3.5 w-3.5" /> {t("Sign out")}
             </Button>
           ) : undefined
         }
@@ -170,15 +172,15 @@ export default function ProfilePage() {
             <div>
               <p className="flex items-center gap-2 text-sm font-bold text-ct-text">
                 <UserCheck className="h-4 w-4 text-[#16A34A]" />
-                Guest Mode Active
+                {t("Guest Mode Active")}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-ct-secondary">
-                You can submit emergency reports, check public alerts, locate help, and use the AI safety assistant without an account. Create an account anytime to save reports and notification preferences across devices.
+                {t("You can submit emergency reports, check public alerts, locate help, and use the AI safety assistant without an account. Create an account anytime to save reports and notification preferences across devices.")}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
               <Link href="/login" className={buttonClasses({ size: "sm", variant: "primary" })}>
-                <LogIn className="h-3.5 w-3.5" /> Sign In / Create Account
+                <LogIn className="h-3.5 w-3.5" /> {t("Sign In / Create Account")}
               </Link>
               <Button
                 size="sm"
@@ -188,7 +190,7 @@ export default function ProfilePage() {
                   router.replace("/");
                 }}
               >
-                Return to Dashboard
+                {t("Return to Dashboard")}
               </Button>
             </div>
           </div>
@@ -199,9 +201,9 @@ export default function ProfilePage() {
         <Card className="p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-ct-text">Verify your email</h2>
+              <h2 className="text-sm font-semibold text-ct-text">{t("Verify your email")}</h2>
               <p className="mt-0.5 text-xs text-ct-muted">
-                Enter the verification code shown when you registered.
+                {t("Enter the verification code shown when you registered.")}
               </p>
             </div>
             <div className="flex gap-2">
@@ -209,10 +211,10 @@ export default function ProfilePage() {
                 className="w-44"
                 value={verifyCode}
                 onChange={(e) => setVerifyCode(e.target.value)}
-                placeholder="Verification code"
+                placeholder={t("Verification code")}
               />
               <Button size="sm" onClick={verifyAccount} loading={busy} disabled={!verifyCode.trim()}>
-                Verify
+                {t("Verify")}
               </Button>
             </div>
           </div>
@@ -222,33 +224,33 @@ export default function ProfilePage() {
       {/* Location & Appearance Card */}
       <Card id="location">
         <CardHeader
-          title="Location & Display Preferences"
-          subtitle="Manage your location permission status, active Balochistan district, and Light/Dark appearance."
+          title={t("Location & Display Preferences")}
+          subtitle={t("Manage your location permission status, active Balochistan district, and Light/Dark appearance.")}
         />
         <div className="grid gap-5 p-5 sm:grid-cols-2">
           <div className="space-y-3 rounded-xl border border-ct-border bg-ct-soft/50 p-4">
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ct-muted">
                 <MapPin className="h-3.5 w-3.5 text-cyan-700 dark:text-[#21C7D9]" />
-                Location Status
+                {t("Location Status")}
               </span>
               <Badge tone={loc.permission === "granted" ? "green" : loc.permission === "denied" ? "red" : "neutral"}>
                 {loc.permission === "granted"
-                  ? "Granted"
+                  ? t("Granted")
                   : loc.permission === "denied"
-                    ? "Denied"
+                    ? t("Denied")
                     : loc.permission === "unsupported"
-                      ? "Unavailable"
-                      : "Not requested"}
+                      ? t("Unavailable")
+                      : t("Not requested")}
               </Badge>
             </div>
             <p className="text-sm font-semibold text-ct-text">
-              District: {activeDistrict ? activeDistrict.name : "Not selected"}
+              {t("District:")} {activeDistrict ? t(activeDistrict.name) : t("Not selected")}
             </p>
-            <p className="font-mono text-xs text-ct-muted tabular-nums">
+            <p dir="ltr" className="font-mono text-xs text-ct-muted tabular-nums rtl:text-right">
               {loc.lat != null && loc.lon != null
                 ? `${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)}${loc.accuracy != null ? ` · ±${Math.round(loc.accuracy)} m` : ""}`
-                : "No live GPS coordinates cached in this session"}
+                : t("No live GPS coordinates cached in this session")}
             </p>
             {loc.error && <p className="text-xs text-[#DC454D] dark:text-red-300">{loc.error}</p>}
             <Button
@@ -259,16 +261,16 @@ export default function ProfilePage() {
               loading={loc.locating}
             >
               <LocateFixed className="h-3.5 w-3.5" />
-              {loc.lat != null ? "Refresh GPS" : "Allow GPS location"}
+              {loc.lat != null ? t("Refresh GPS") : t("Allow GPS location")}
             </Button>
           </div>
 
           <div className="space-y-3 rounded-xl border border-ct-border bg-ct-soft/50 p-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-ct-muted">
-              Citizen Interface Theme
+              {t("Citizen Interface Theme")}
             </p>
             <p className="text-xs text-ct-secondary">
-              Light mode gives high daytime readability; switch to Dark navy at night.
+              {t("Light mode gives high daytime readability; switch to Dark navy at night.")}
             </p>
             <div className="grid grid-cols-2 gap-2 pt-1">
               <Button
@@ -277,7 +279,7 @@ export default function ProfilePage() {
                 variant={theme === "light" ? "primary" : "outline"}
                 onClick={() => setTheme("light")}
               >
-                <Sun className="h-4 w-4" /> Light
+                <Sun className="h-4 w-4" /> {t("Light")}
               </Button>
               <Button
                 type="button"
@@ -285,7 +287,7 @@ export default function ProfilePage() {
                 variant={theme === "dark" ? "primary" : "outline"}
                 onClick={() => setTheme("dark")}
               >
-                <Moon className="h-4 w-4" /> Dark
+                <Moon className="h-4 w-4" /> {t("Dark")}
               </Button>
             </div>
           </div>
@@ -294,7 +296,7 @@ export default function ProfilePage() {
 
       {!user && (
         <div className="space-y-3">
-          <h2 className="text-base font-bold text-ct-text">Track a Guest Emergency Report</h2>
+          <h2 className="text-base font-bold text-ct-text">{t("Track a Guest Emergency Report")}</h2>
           <TrackReportBox />
         </div>
       )}
@@ -303,20 +305,20 @@ export default function ProfilePage() {
         <>
           <Card>
             <CardHeader
-              title="My Submitted Reports"
-              subtitle="Track verification status and dispatch updates for your reports."
+              title={t("My Submitted Reports")}
+              subtitle={t("Track verification status and dispatch updates for your reports.")}
               action={
                 <Link
                   href="/report#track"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[#0b8a99] hover:underline dark:text-[#21C7D9]"
                 >
-                  View all <ArrowRight className="h-3.5 w-3.5" />
+                  {t("View all")} <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               }
             />
             <div className="p-5">
               {myReports.loading ? (
-                <p className="text-xs text-ct-muted">Loading submitted reports…</p>
+                <p className="text-xs text-ct-muted">{t("Loading submitted reports…")}</p>
               ) : myReports.data?.length ? (
                 <div className="divide-y divide-ct-border">
                   {myReports.data.slice(0, 4).map((rep) => {
@@ -336,14 +338,14 @@ export default function ProfilePage() {
                             <span className="font-mono text-xs text-[#0b8a99] dark:text-[#21C7D9] tabular-nums">
                               {rep.code}
                             </span>
-                            <span className="truncate">{typeMeta?.label ?? rep.type.replace(/_/g, " ")}</span>
+                            <span className="truncate">{typeMeta ? t(typeMeta.label) : rep.type.replace(/_/g, " ")}</span>
                           </p>
                           <p className="mt-0.5 text-xs text-ct-muted">
-                            {rep.district_name ?? rep.place_text ?? formatCoords(rep.latitude, rep.longitude, 2)} ·{" "}
+                            {(rep.district_name && t(rep.district_name)) ?? rep.place_text ?? formatCoords(rep.latitude, rep.longitude, 2)} ·{" "}
                             {new Date(rep.created_at).toLocaleDateString()}
                           </p>
                         </div>
-                        <Badge tone={tone[rep.status]}>{STATUS_LABEL[rep.status]}</Badge>
+                        <Badge tone={tone[rep.status]}>{t(STATUS_LABEL[rep.status])}</Badge>
                       </div>
                     );
                   })}
@@ -352,10 +354,10 @@ export default function ProfilePage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="flex items-center gap-2 text-xs text-ct-muted">
                     <ClipboardList className="h-4 w-4" />
-                    No emergency reports submitted from this account yet.
+                    {t("No emergency reports submitted from this account yet.")}
                   </p>
                   <Link href="/report" className={buttonClasses({ size: "sm", variant: "outline" })}>
-                    Report an Emergency
+                    {t("Report an Emergency")}
                   </Link>
                 </div>
               )}
@@ -364,20 +366,20 @@ export default function ProfilePage() {
 
           <Card>
             <CardHeader
-              title="Account details & alert preferences"
+              title={t("Account details & alert preferences")}
               subtitle={`${user.email} · ${user.email_verified ? "Verified email" : "Email unverified"}`}
               action={user.email_verified ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : undefined}
             />
             <form onSubmit={saveProfile} className="space-y-4 p-5">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Full name">
+                <Field label={t("Full name")}>
                   <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
                 </Field>
-                <Field label="Phone (optional)" hint="Only visible to response administrators on reports.">
+                <Field label={t("Phone (optional)")} hint={t("Only visible to response administrators on reports.")}>
                   <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+92 3xx xxxxxxx" />
                 </Field>
               </div>
-              <Field label="Subscribed district for alerts" hint="Receive alerts specifically affecting your home district plus province-wide notices.">
+              <Field label={t("Subscribed district for alerts")} hint={t("Receive alerts specifically affecting your home district plus province-wide notices.")}>
                 <Select
                   value={districtId}
                   onChange={(e) => {
@@ -385,10 +387,10 @@ export default function ProfilePage() {
                     loc.setSelectedDistrictId(e.target.value ? Number(e.target.value) : null);
                   }}
                 >
-                  <option value="">All Balochistan districts</option>
+                  <option value="">{t("All Balochistan districts")}</option>
                   {(ds.data ?? []).map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.name}
+                      {t(d.name)}
                     </option>
                   ))}
                 </Select>
@@ -396,7 +398,7 @@ export default function ProfilePage() {
 
               <div className="space-y-2 border-t border-ct-border pt-4">
                 <p className="text-xs font-semibold uppercase tracking-wider text-ct-muted">
-                  Notification Preferences
+                  {t("Notification Preferences")}
                 </p>
                 <label className="flex min-h-[36px] items-center gap-2.5 text-sm text-ct-text">
                   <input
@@ -405,7 +407,7 @@ export default function ProfilePage() {
                     checked={districtAlerts}
                     onChange={(e) => setDistrictAlerts(e.target.checked)}
                   />
-                  Published emergency alerts for my district
+                  {t("Published emergency alerts for my district")}
                 </label>
                 <label className="flex min-h-[36px] items-center gap-2.5 text-sm text-ct-text">
                   <input
@@ -414,7 +416,7 @@ export default function ProfilePage() {
                     checked={incidentUpdates}
                     onChange={(e) => setIncidentUpdates(e.target.checked)}
                   />
-                  Status updates on my submitted crisis reports
+                  {t("Status updates on my submitted crisis reports")}
                 </label>
                 <label className="flex min-h-[36px] items-center gap-2.5 text-sm text-ct-text">
                   <input
@@ -423,13 +425,13 @@ export default function ProfilePage() {
                     checked={publicSafety}
                     onChange={(e) => setPublicSafety(e.target.checked)}
                   />
-                  General public safety preparedness notices
+                  {t("General public safety preparedness notices")}
                 </label>
               </div>
 
               <div className="space-y-2 border-t border-ct-border pt-4">
                 <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ct-muted">
-                  <ShieldCheck className="h-3.5 w-3.5 text-cyan-700 dark:text-[#21C7D9]" /> Privacy
+                  <ShieldCheck className="h-3.5 w-3.5 text-cyan-700 dark:text-[#21C7D9]" /> {t("Privacy")}
                 </p>
                 <label className="flex min-h-[36px] items-start gap-2.5 text-sm text-ct-text">
                   <input
@@ -439,31 +441,31 @@ export default function ProfilePage() {
                     onChange={(e) => setApproxOnly(e.target.checked)}
                   />
                   <span>
-                    Round coordinates (~110 m) when verified incidents appear on public maps (administrators still see exact coordinates for dispatch).
+                    {t("Round coordinates (~110 m) when verified incidents appear on public maps (administrators still see exact coordinates for dispatch).")}
                   </span>
                 </label>
               </div>
 
               <div className="flex justify-end">
                 <Button type="submit" loading={busy}>
-                  Save preferences
+                  {t("Save preferences")}
                 </Button>
               </div>
             </form>
           </Card>
 
           <Card>
-            <CardHeader title="Change password" />
+            <CardHeader title={t("Change password")} />
             <form onSubmit={changePw} className="grid gap-4 p-5 sm:grid-cols-2">
-              <Field label="Current password">
+              <Field label={t("Current password")}>
                 <Input type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} required />
               </Field>
-              <Field label="New password (min 8 chars)">
+              <Field label={t("New password (min 8 chars)")}>
                 <Input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} required />
               </Field>
               <div className="flex justify-end sm:col-span-2">
                 <Button type="submit" variant="outline" loading={busy} disabled={!curPw || newPw.length < 8}>
-                  <KeyRound className="h-4 w-4" /> Update password
+                  <KeyRound className="h-4 w-4" /> {t("Update password")}
                 </Button>
               </div>
             </form>
@@ -472,13 +474,13 @@ export default function ProfilePage() {
           <Card className="border-[#DC454D]/35 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-[#b91c25] dark:text-red-200">Delete account</h2>
+                <h2 className="text-sm font-semibold text-[#b91c25] dark:text-red-200">{t("Delete account")}</h2>
                 <p className="mt-0.5 text-xs text-ct-muted">
-                  Deactivates your login and scrubs personal profile fields.
+                  {t("Deactivates your login and scrubs personal profile fields.")}
                 </p>
               </div>
               <Button variant="danger" size="sm" onClick={() => setConfirmDel(true)}>
-                <Trash2 className="h-3.5 w-3.5" /> Delete account
+                <Trash2 className="h-3.5 w-3.5" /> {t("Delete account")}
               </Button>
             </div>
           </Card>
@@ -487,9 +489,9 @@ export default function ProfilePage() {
 
       <ConfirmDialog
         open={confirmDel}
-        title="Delete your account?"
-        confirmLabel="Delete account"
-        message="This permanently deactivates your login and clears your name, phone, and notifications."
+        title={t("Delete your account?")}
+        confirmLabel={t("Delete account")}
+        message={t("This permanently deactivates your login and clears your name, phone, and notifications.")}
         onClose={() => setConfirmDel(false)}
         onConfirm={async () => {
           try {

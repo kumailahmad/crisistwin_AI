@@ -34,7 +34,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2,
 /** One-button emergency report for people who cannot read or type: speak, listen, send. */
 export function VoiceReport() {
   const { user } = useAuth();
-  const [language, setLanguage] = useState<VoiceLanguage | null>(null);
+  const [language, setLanguage] = useState<VoiceLanguage>("ur");
   const [type, setType] = useState<PictureType | null>(null);
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
   const [phone, setPhone] = useState("");
@@ -47,12 +47,12 @@ export function VoiceReport() {
   const audioInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setLanguage(loadVoiceLanguage());
+    setLanguage(loadVoiceLanguage() ?? "ur");
     setPhone(loadVoicePhone());
     return stopSpeaking;
   }, []);
 
-  const c = language ? VOICE_COPY[language] : VOICE_COPY.ur;
+  const c = VOICE_COPY[language];
   const result = rec.result;
 
   function chooseLanguage(l: VoiceLanguage) {
@@ -63,17 +63,17 @@ export function VoiceReport() {
 
   // Ask for the place only after the recording, so two permission questions never appear together.
   useEffect(() => {
-    if (!result || !language) return;
+    if (!result) return;
     speak(language, result.quiet ? "tooQuiet" : "review");
     if (!result.quiet && !locating.current) locating.current = loc.requestGps();
   }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (rec.error && language) speak(language, "allowMic");
+    if (rec.error) speak(language, "allowMic");
   }, [rec.error, language]);
 
   const send = useCallback(async () => {
-    if (!result || !language) return;
+    if (!result) return;
     stopSpeaking();
     setState("sending");
     const fix = await Promise.race([
@@ -145,7 +145,6 @@ export function VoiceReport() {
     rec.reset();
   }
 
-  if (!language) return <LanguageChoice onChoose={chooseLanguage} />;
   if (done) return <VoiceSent incident={done} language={language} onNew={reset} />;
 
   return (
@@ -268,7 +267,7 @@ export function VoiceReport() {
             </p>
           )}
 
-          <div className="grid grid-cols-[1fr_2fr] gap-3">
+          <div className="sticky bottom-20 z-10 -mx-2 grid grid-cols-[1fr_2fr] gap-3 rounded-3xl bg-ct-surface p-2 lg:bottom-4">
             <button
               type="button"
               onClick={() => {
@@ -317,31 +316,6 @@ export function CallRescue({ text }: { text: string }) {
     >
       <Phone className="h-7 w-7 shrink-0" aria-hidden /> {text}
     </a>
-  );
-}
-
-function LanguageChoice({ onChoose }: { onChoose: (l: VoiceLanguage) => void }) {
-  return (
-    <div className="mx-auto flex max-w-md flex-col gap-3 pb-6">
-      <h1 className="sr-only">Report by voice: choose your language</h1>
-      <span className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-[#b91c25] text-white">
-        <Mic className="h-10 w-10" aria-hidden />
-      </span>
-      {VOICE_LANGUAGE_ORDER.map((l) => (
-        <button
-          key={l}
-          type="button"
-          lang={l}
-          onClick={() => onChoose(l)}
-          className={cn(
-            "min-h-[88px] rounded-3xl border-2 border-ct-border bg-ct-surface text-3xl font-extrabold text-ct-text transition hover:border-[#0b8a99]",
-            l === "en" ? "min-h-[60px] text-xl" : "ct-urdu"
-          )}
-        >
-          {VOICE_COPY[l].name}
-        </button>
-      ))}
-    </div>
   );
 }
 

@@ -446,8 +446,35 @@ export interface Incident {
   assigned_department_id?: number | null;
   assigned_department_name?: string | null;
   escalated?: boolean;
+  auto_cancel?: AutoCancel | null;
+  ai_doubts?: ReportDoubt[];
   voice?: VoiceNoteInfo | null;
 }
+
+/** Why the automatic check cancelled a report. Only reports with nothing to act on are cancelled. */
+export type AutoCancelCode = "empty" | "duplicate";
+
+export interface AutoCancel {
+  code: AutoCancelCode;
+  duplicate_code: string | null;
+  at: string;
+  /** Department that can see and restore the cancelled report. */
+  department_id: number | null;
+  restored_at: string | null;
+}
+
+/** Things the automatic check is unsure about. They never stop a report. */
+export type ReportDoubt =
+  | "silent"
+  | "unclear"
+  | "not_checked"
+  | "not_emergency"
+  | "possible_duplicate"
+  | "photo_unrelated"
+  | "no_place";
+
+/** What would help the department act faster and is not in the report yet. */
+export type MissingReportInfo = "place" | "photo" | "phone";
 
 export type VoiceLanguage = "ur" | "ps" | "bal" | "en";
 
@@ -485,6 +512,8 @@ export interface LiveReportStatus extends TrackedIncident {
   department_reached: boolean;
   /** The department opened the report and answered. */
   acknowledged: boolean;
+  cancelled: AutoCancelCode | null;
+  missing: MissingReportInfo[];
 }
 
 export interface TrackedIncident {
@@ -714,6 +743,8 @@ export interface AgentConfiguration {
   notify_admin_on_ai_failure: boolean;
   /** Send voice reports to a department at once, without administrator approval. Default on. */
   direct_voice_dispatch?: boolean;
+  /** Cancel empty and repeated reports automatically. Departments can restore them. */
+  auto_cancel_invalid?: boolean;
   /** Department for voice reports no rule matches. Null = PDMA / disaster management. */
   voice_department_id?: number | null;
   updated_at: string;

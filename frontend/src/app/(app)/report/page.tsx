@@ -351,7 +351,7 @@ export default function ReportEmergencyPage() {
     });
     setDrafts(saveOfflineDraft(draft));
     resetWizard();
-    toast("ok", "Saved locally on this device as an unsubmitted draft.");
+    toast("ok", t("Saved locally on this device as an unsubmitted draft."));
   }
 
   async function submitReport() {
@@ -415,7 +415,7 @@ export default function ReportEmergencyPage() {
 
   async function retryDraft(d: OfflineIncidentDraft) {
     if (!online && !demo) {
-      toast("err", "Still offline. Connect to the internet to submit.");
+      toast("err", t("Still offline. Connect to the internet to submit."));
       return;
     }
     setRetryingId(d.local_id);
@@ -460,7 +460,7 @@ export default function ReportEmergencyPage() {
     setFlagBusy(true);
     try {
       await incidents.flag(flagTarget.id, flagReason.trim());
-      toast("ok", "Feedback flagged for administrator review");
+      toast("ok", t("Feedback flagged for administrator review"));
       setFlagTarget(null);
       setFlagReason("");
       pub.reload();
@@ -503,7 +503,7 @@ export default function ReportEmergencyPage() {
         <span>
           {t("Press and speak")}
           <span className="ct-urdu block text-sm font-semibold" dir="rtl">
-            اردو · پښتو · بلوچی
+            اردو · <span lang="ps">پښتو</span> · بلوچی
           </span>
         </span>
       </Link>
@@ -533,7 +533,7 @@ export default function ReportEmergencyPage() {
       {!online && (
         <Notice>
           <span className="flex items-center gap-2 font-semibold">
-            <WifiOff className="h-4 w-4 shrink-0" /> Offline mode: saved drafts stay in this browser until connectivity returns.
+            <WifiOff className="h-4 w-4 shrink-0" /> {t("Offline mode: saved drafts stay in this browser until connectivity returns.")}
           </span>
         </Notice>
       )}
@@ -543,21 +543,21 @@ export default function ReportEmergencyPage() {
         <Card className="border-[#E9A23B]/50">
           <CardHeader
             title={`Saved Offline Drafts (${drafts.length})`}
-            subtitle="Stored locally on this device — not submitted yet"
+            subtitle={t("Stored locally on this device — not submitted yet")}
           />
           <ul className="divide-y divide-ct-border">
             {drafts.map((d) => (
               <li key={d.local_id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <Badge tone="amber">Unsubmitted Draft</Badge>
+                    <Badge tone="amber">{t("Unsubmitted Draft")}</Badge>
                     <span className="text-xs font-medium text-ct-secondary">
                       {typeLabel(d.type)?.label ?? d.type}
                     </span>
                   </div>
                   <p className="mt-1 line-clamp-1 text-ct-text">{d.description}</p>
                   <p className="text-[11px] text-ct-muted tabular-nums">
-                    Saved {fmtDate(d.saved_at)} · {formatCoords(d.latitude, d.longitude, 3)}
+                    {t("Saved")} {fmtDate(d.saved_at)} · {formatCoords(d.latitude, d.longitude, 3)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -565,13 +565,13 @@ export default function ReportEmergencyPage() {
                     size="sm"
                     variant="outline"
                     onClick={() => setDrafts(removeOfflineDraft(d.local_id))}
-                    aria-label="Discard draft"
+                    aria-label={t("Discard draft")}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                   <Button size="sm" loading={retryingId === d.local_id} onClick={() => retryDraft(d)}>
                     <UploadCloud className="h-3.5 w-3.5" />
-                    Submit now
+                    {t("Submit now")}
                   </Button>
                 </div>
               </li>
@@ -626,7 +626,7 @@ export default function ReportEmergencyPage() {
             </p>
             {Boolean(done.district_name || done.photo_count) && (
               <p className="mt-1 text-xs text-ct-muted">
-                {done.district_name ? `${t("District")}: ${done.district_name}. ` : ""}
+                {done.district_name ? `${t("District")}: ${t(done.district_name)}. ` : ""}
                 {done.photo_count ? t("{n} photo(s) attached.", { n: done.photo_count }) : ""}
               </p>
             )}
@@ -655,7 +655,7 @@ export default function ReportEmergencyPage() {
               <span>{t("Step {n} of 5", { n: step })}</span>
               <span>{t(STEP_TITLES[step - 1])}</span>
             </div>
-            <div className="mt-2.5 grid grid-cols-5 gap-1.5" aria-label="Reporting progress">
+            <div className="mt-2.5 grid grid-cols-5 gap-1.5" aria-label={t("Reporting progress")}>
               {STEP_TITLES.map((title, idx) => {
                 const n = idx + 1;
                 const doneStep = n < step;
@@ -783,7 +783,7 @@ export default function ReportEmergencyPage() {
                     <Select
                       value={manualDistrict}
                       onChange={(e) => applyManualDistrict(e.target.value)}
-                      aria-label="Manually select district"
+                      aria-label={t("Manually select district")}
                     >
                       <option value="">{t("Select a Balochistan district…")}</option>
                       {[...STATIC_DISTRICTS]
@@ -890,7 +890,7 @@ export default function ReportEmergencyPage() {
                 {evidenceItems.length > 0 && (
                   <div className="space-y-2 rounded-2xl border border-ct-border bg-ct-soft/30 p-3.5">
                     <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold text-ct-text">Evidence Verification Status</p>
+                      <p className="text-xs font-semibold text-ct-text">{t("Evidence Verification Status")}</p>
                       <button
                         type="button"
                         onClick={() => {
@@ -899,7 +899,7 @@ export default function ReportEmergencyPage() {
                         }}
                         className="text-xs font-semibold text-[#0b8a99] hover:underline dark:text-[#21C7D9]"
                       >
-                        Manage photos
+                        {t("Manage photos")}
                       </button>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
@@ -915,7 +915,7 @@ export default function ReportEmergencyPage() {
                             <div className="min-w-0 flex-1">
                               <p className="truncate font-medium text-ct-text">{it.originalName}</p>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                <Badge tone={meta.tone}>{meta.label}</Badge>
+                                <Badge tone={meta.tone}>{t(meta.label)}</Badge>
                               </div>
                               {it.message && it.status !== "verified" && (
                                 <p className="mt-0.5 line-clamp-2 text-[11px] text-ct-muted">{it.message}</p>
@@ -1022,7 +1022,7 @@ export default function ReportEmergencyPage() {
                 <p className="mt-1 line-clamp-2 text-sm text-ct-secondary">{i.description}</p>
                 <p className="mt-2 flex items-center gap-1 text-[11px] text-ct-muted tabular-nums">
                   <MapPin className="h-3 w-3 shrink-0" />
-                  {i.district_name ?? i.place_text ?? formatCoords(i.latitude, i.longitude, 3)} ·{" "}
+                  {(i.district_name && t(i.district_name)) ?? i.place_text ?? formatCoords(i.latitude, i.longitude, 3)} ·{" "}
                   {fmtDate(i.created_at)}
                   {i.photo_count ? ` · ${i.photo_count} photo(s)` : ""}
                 </p>
@@ -1032,8 +1032,8 @@ export default function ReportEmergencyPage() {
         ) : (
           <Card>
             <EmptyState
-              title="No submitted reports yet"
-              text="Reports you submit appear here with their tracking number and progress."
+              title={t("No submitted reports yet")}
+              text={t("Reports you submit appear here with their tracking number and progress.")}
             />
           </Card>
         )}
@@ -1044,10 +1044,10 @@ export default function ReportEmergencyPage() {
         <section aria-labelledby="pub-h" className="space-y-3">
           <div>
             <h2 id="pub-h" className="text-lg font-bold text-ct-text">
-              Verified Community Reports
+              {t("Verified Community Reports")}
             </h2>
             <p className="text-xs text-ct-muted">
-              Only administrator-verified incidents appear here without reporter personal details.
+              {t("Only administrator-verified incidents appear here without reporter personal details.")}
             </p>
           </div>
           {pub.loading ? (
@@ -1069,7 +1069,7 @@ export default function ReportEmergencyPage() {
                     <p className="mt-1.5 text-sm text-ct-secondary">{inc.description}</p>
                     <div className="mt-3 flex items-center justify-between text-xs text-ct-muted">
                       <span className="tabular-nums">
-                        {inc.district_name ?? "Balochistan"} · {fmtDate(inc.created_at)}
+                        {(inc.district_name && t(inc.district_name)) ?? t("Balochistan")} · {fmtDate(inc.created_at)}
                       </span>
                       {user && (
                         <button
@@ -1080,7 +1080,7 @@ export default function ReportEmergencyPage() {
                           }}
                           className="inline-flex items-center gap-1 font-medium text-amber-700 hover:underline dark:text-amber-300"
                         >
-                          <Flag className="h-3 w-3" /> Flag update
+                          <Flag className="h-3 w-3" /> {t("Flag update")}
                         </button>
                       )}
                     </div>
@@ -1090,7 +1090,7 @@ export default function ReportEmergencyPage() {
               {pagedPublic.hasMore && (
                 <div className="flex justify-center">
                   <Button variant="outline" size="sm" onClick={() => setPubVisibleCount((n) => n + 10)}>
-                    Show more reports ({pagedPublic.remaining} remaining)
+                    {t("Show more reports (")}{pagedPublic.remaining} {t("remaining)")}
                   </Button>
                 </div>
               )}
@@ -1098,8 +1098,8 @@ export default function ReportEmergencyPage() {
           ) : (
             <Card>
               <EmptyState
-                title="No verified community incidents"
-                text="Verified incidents approved by administrators appear here."
+                title={t("No verified community incidents")}
+                text={t("Verified incidents approved by administrators appear here.")}
               />
             </Card>
           )}
@@ -1113,8 +1113,8 @@ export default function ReportEmergencyPage() {
             <div className="flex flex-wrap gap-2">
               <Badge tone={statusTone[view.status]}>{STATUS_LABEL[view.status]}</Badge>
               <Badge>{typeLabel(view.type)?.label ?? view.type}</Badge>
-              <Badge>{SEVERITY[view.severity].label} urgency</Badge>
-              {view.assigned_team && <Badge tone="cyan">Team: {view.assigned_team}</Badge>}
+              <Badge>{t(SEVERITY[view.severity].label)} {t("urgency")}</Badge>
+              {view.assigned_team && <Badge tone="cyan">{t("Team:")} {view.assigned_team}</Badge>}
             </div>
             <p className="whitespace-pre-wrap text-ct-text">{view.description}</p>
             {view.tracking && view.tracking.length > 0 && (
@@ -1140,16 +1140,16 @@ export default function ReportEmergencyPage() {
             {view.admin_note && (
               <div className="rounded-xl border border-[#21C7D9]/35 bg-[#21C7D9]/10 p-3.5">
                 <p className="text-xs font-bold text-[#0b8a99] dark:text-[#21C7D9]">
-                  Response Coordinator Note
+                  {t("Response Coordinator Note")}
                 </p>
-                <p className="mt-1 text-ct-text">{view.admin_note}</p>
+                <p className="mt-1 text-ct-text">{t(view.admin_note)}</p>
               </div>
             )}
             {!!view.history?.length && (
               <div className="rounded-xl border border-ct-border bg-ct-soft p-3.5">
                 <p className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-ct-muted">
                   <Clock className="h-3.5 w-3.5 text-[#0b8a99] dark:text-[#21C7D9]" />
-                  Progress Timeline
+                  {t("Progress Timeline")}
                 </p>
                 <ol className="space-y-2.5 text-xs">
                   {view.history.map((h, idx) => (
@@ -1176,41 +1176,41 @@ export default function ReportEmergencyPage() {
             )}
             <div className="flex justify-end border-t border-ct-border pt-3">
               <Link href="/map" className="text-xs font-semibold text-[#0b8a99] hover:underline dark:text-[#21C7D9]">
-                View Public Map
+                {t("View Public Map")}
               </Link>
             </div>
           </div>
         )}
       </Modal>
 
-      <Modal open={!!flagTarget} onClose={() => setFlagTarget(null)} title="Flag incident report">
+      <Modal open={!!flagTarget} onClose={() => setFlagTarget(null)} title={t("Flag incident report")}>
         <div className="space-y-4">
           <p className="text-xs text-ct-muted">
-            Tell administrators why this incident should be re-checked or marked resolved.
+            {t("Tell administrators why this incident should be re-checked or marked resolved.")}
           </p>
-          <Field label="Reason (min 5 characters)">
+          <Field label={t("Reason (min 5 characters)")}>
             <Textarea
               value={flagReason}
               onChange={(e) => setFlagReason(e.target.value)}
               maxLength={300}
-              placeholder="Explain what changed or appears inaccurate"
+              placeholder={t("Explain what changed or appears inaccurate")}
             />
           </Field>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setFlagTarget(null)}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button loading={flagBusy} disabled={flagReason.trim().length < 5} onClick={submitFlag}>
-              Submit Flag
+              {t("Submit Flag")}
             </Button>
           </div>
         </div>
       </Modal>
 
-      <Modal open={!!zoom} onClose={() => setZoom(null)} title="Evidence Photo" wide>
+      <Modal open={!!zoom} onClose={() => setZoom(null)} title={t("Evidence Photo")} wide>
         {zoom && (
           /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={zoom} alt="Evidence" className="max-h-[75vh] w-full rounded-lg object-contain" />
+          <img src={zoom} alt={t("Evidence")} className="max-h-[75vh] w-full rounded-lg object-contain" />
         )}
       </Modal>
     </div>

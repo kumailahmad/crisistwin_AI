@@ -68,6 +68,8 @@ import { getDistrictWeather } from "@/lib/server/live/weather";
 import { getRecentEarthquakes } from "@/lib/server/live/earthquakes";
 import { DISTRICT_POINTS } from "@/lib/server/liveApi";
 import { AudioValidationError, MAX_VOICE_SECONDS, validateVoiceUpload } from "@/lib/server/audioSecurity";
+import { isAutoCancelled } from "@/lib/server/screening";
+import { addReportInfo, missingReportInfo } from "@/lib/server/reportInfo";
 import { VOICE_LANGUAGES, departmentReached, isDirectVoiceReport, voiceNoteInfo, voicePlaceholderDescription } from "@/lib/server/voiceReports";
 import { getIntelligenceEngine } from "@/lib/server/intelligence";
 import { enqueueIncidentAnalysis } from "@/lib/server/jobs";
@@ -181,6 +183,7 @@ function scopesForRoute(route: string): SyncScope[] {
   const jobScopes: SyncScope[] = ["jobs", "incidents", "assignments", "notifications", "integrations", "agent", "audit"];
   if (route === "jobs/run" || route.startsWith("admin/ai/jobs")) return jobScopes;
   if (/^admin\/incidents\/\d+\/review$/.test(route)) return jobScopes;
+  if (route === "incidents/add-info") return ["incidents", "jobs", "assignments", "audit"];
   if (/^incidents\/\d+\/location$/.test(route)) return ["incidents", "jobs", "audit"];
   const segs = route.split("/");
   const seg = segs[0] || "";
@@ -378,6 +381,8 @@ function incidentOut(
       assigned_department_id: i.assigned_department_id ?? null,
       assigned_department_name: i.assigned_department_name ?? null,
       escalated: Boolean(i.escalated),
+      auto_cancel: i.auto_cancel ?? null,
+      ai_doubts: i.ai_doubts ?? [],
       voice: voiceNoteInfo(i),
       evidence_status: i.evidence_status ?? computeIncidentEvidenceStatus(i.media_blobs),
       history: opts.summary ? [] : i.history ?? [],
@@ -418,6 +423,7 @@ function departmentHandles(store: Store, u: StoredUser, inc: StoredIncident): bo
   if (u.role !== "department" || !u.department_id) return false;
   return (
     inc.assigned_department_id === u.department_id ||
+    inc.auto_cancel?.department_id === u.department_id ||
     store.incidentAssignments.some(
       (a) => a.incident_id === inc.id && (a.department_id === u.department_id || a.backup_department_id === u.department_id)
     )
@@ -1732,10 +1738,45 @@ async function handleInner(
               : null,
             department_name: inc.assigned_department_name ?? null,
             department_reached: departmentReached(store, inc),
+            cancelled: isAutoCancelled(inc) ? inc.auto_cancel!.code : null,
+            missing: missingReportInfo(inc),
             acknowledged: store.incidentAssignments.some((a) => a.incident_id === inc.id && a.acknowledged_at !== null && a.status !== "rejected"),
           }
         : {}),
     });
+  }
+
+  // The reporter adds what was missing (place, phone, photo) with the tracking number and PIN.
+  if (route === "incidents/add-info" && method === "POST") {
+    const ip = clientIp(req);
+    const fd = await req.formData().catch(() => null);
+    if (!fd) return err(422, "Nothing to add.");
+    const field = (k: string) => {
+      const v = fd.get(k);
+      return typeof v === "string" && v.trim() ? v.trim() : null;
+    };
+    const code = normalizeTrackCode(field("code") ?? "");
+    const pin = (field("verification_code") ?? "").toUpperCase().replace(/\s+/g, "");
+    if (!code) return err(422, "Tracking number is required");
+    if (!liveStatusRateOk(`${ip}|${code}`)) return err(429, "Too many status checks. Please wait a moment.");
+    if (trackCodeLocked(code)) return err(429, "Too many wrong PINs for this tracking number. Please try again in an hour.");
+    const inc = store.incidents.find((i) => normalizeTrackCode(i.code) === code);
+    const user = getOptionalUser(req, store);
+    const owner = Boolean(user && inc && inc.user_id === user.id);
+    if (!inc || (!owner && !(inc.guest_secret_hash && pin && verifyOpaqueSecret(pin, inc.guest_secret_hash)))) {
+      recordTrackCodeFailure(code);
+      return err(404, "No report matched that tracking number and PIN");
+    }
+    const photo = fd.get("photo");
+    const res = addReportInfo(store, inc, {
+      latitude: field("latitude"),
+      longitude: field("longitude"),
+      phone: field("contact_phone"),
+      photo: photo instanceof File && photo.size > 0 ? Buffer.from(await photo.arrayBuffer()) : null,
+    });
+    if (!res.ok) return err(res.status, res.error);
+    invalidateCache("incidents_public");
+    return noStoreJson({ missing: missingReportInfo(inc) });
   }
 
   if (route === "incidents/stats" && method === "GET") {

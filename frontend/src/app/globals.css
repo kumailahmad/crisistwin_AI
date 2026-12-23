@@ -1,14 +1,12 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap");
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
   color-scheme: light;
-  --font-display: "Plus Jakarta Sans";
-  --font-body: "DM Sans";
-  --font-mono: "JetBrains Mono";
+  --font-display: var(--font-display-web);
+  --font-body: var(--font-sans-web);
+  --font-mono: var(--font-mono-web);
   --ct-bg: #F4F7FA;
   --ct-surface: #FFFFFF;
   --ct-surface-soft: #EAF0F6;
@@ -220,16 +218,46 @@ h1, h2, h3, h4 {
   .ct-draw { animation: none; stroke-dashoffset: 0; }
 }
 
-/* Urdu: Naskh/Nastaliq fonts available on phones and PCs, larger line height for readability */
+/*
+ * Urdu is set in Jameel Noori Nastaleeq. The file holds the letters plus the joined word shapes of
+ * the interface and common Urdu words (400 KB instead of 9.8 MB); other words are built from letters.
+ * It covers Arabic script only, so numbers and English keep the normal font.
+ */
+@font-face {
+  font-family: "Jameel Noori Web";
+  src: local("Jameel Noori Nastaleeq"), url("/fonts/jameel-noori-nastaleeq.woff2") format("woff2");
+  font-display: swap;
+  size-adjust: 118%;
+  unicode-range: U+0600-06FF, U+200C-200D, U+FB50-FDFF, U+FE70-FEFF;
+}
 html[lang="ur"] body,
-html[lang="ur"] .font-display,
-.ct-urdu {
-  font-family: var(--font-urdu, "Noto Naskh Arabic"), "Noto Naskh Arabic", "Noto Sans Arabic", "Urdu Typesetting", "Jameel Noori Nastaleeq", Tahoma, system-ui, sans-serif;
+html[lang="ur"] :is(h1, h2, h3, h4, .font-display),
+.font-urdu,
+.ct-urdu,
+.ct-urdu :is(h1, h2, h3, h4) {
+  font-family: "Jameel Noori Web", var(--font-sans-web), ui-sans-serif, var(--font-urdu, "Noto Naskh Arabic"), "Noto Naskh Arabic", "Noto Sans Arabic", "Urdu Typesetting", Tahoma, system-ui, sans-serif;
+  line-height: 1.9;
+}
+/* Pashto and Balochi use letters this font does not have. */
+.ct-urdu:lang(ps),
+.ct-urdu:lang(bal),
+.ct-urdu:is(:lang(ps), :lang(bal)) :is(h1, h2, h3, h4),
+html body [lang="ps"],
+html body [lang="bal"] {
+  font-family: var(--font-urdu, "Noto Naskh Arabic"), "Noto Naskh Arabic", "Noto Sans Arabic", Tahoma, system-ui, sans-serif;
   line-height: 1.7;
+}
+/* Nastaleeq slopes far above and below the line, so tight Latin line heights would cut it off. */
+html[lang="ur"] :is([class*="text-"], [class*="leading-"], .truncate):not(.font-mono, .tabular-nums, [lang="ps"], [lang="bal"], [lang="en"], [dir="ltr"], [lang="ps"] *, [lang="bal"] *, [lang="en"] *),
+.ct-urdu:not(:lang(ps), :lang(bal)) :is([class*="text-"], [class*="leading-"]):not(.font-mono, .tabular-nums) {
+  line-height: 1.9;
+}
+html[lang="ur"] :is(.text-xs, .text-\[11px\], .text-\[10px\]):not(.font-mono, .tabular-nums) {
+  font-size: 0.8125rem;
 }
 html[lang="ur"] .font-mono,
 html[lang="ur"] .tabular-nums {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: "Jameel Noori Web", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 html[lang="ur"] .tracking-wider,
 html[lang="ur"] .tracking-widest,

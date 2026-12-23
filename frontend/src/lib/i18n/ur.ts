@@ -1,3 +1,5 @@
+import { UR_PAGES } from "./urPages";
+
 /**
  * Urdu UI strings, keyed by the exact English text shown in the app.
  * Anything missing here simply stays in English: we never machine-guess a translation at runtime.
@@ -5,6 +7,7 @@
  * shown exactly as they were written.
  */
 export const UR: Record<string, string> = {
+  ...UR_PAGES,
   // Navigation
   Home: "ہوم",
   Alerts: "الرٹس",

@@ -37,6 +37,7 @@ import {
   VerifiedBadge,
   useToast,
 } from "@/components/ui";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { cn } from "@/lib/cn";
 import { STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
@@ -81,6 +82,7 @@ const CONF_META = {
 const telHref = (n: string) => `tel:${n.replace(/[^\d+]/g, "")}`;
 
 function GetHelpContent() {
+  const { t } = useT();
   const { demo } = useAuth();
   const toast = useToast();
   const sp = useSearchParams();
@@ -193,7 +195,7 @@ function GetHelpContent() {
 
   function locateMe() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      toast("err", "Geolocation is not supported in this browser.");
+      toast("err", t("Geolocation is not supported in this browser."));
       return;
     }
     setLocating(true);
@@ -201,11 +203,11 @@ function GetHelpContent() {
       (pos) => {
         setMyPos({ lat: pos.coords.latitude, lon: pos.coords.longitude });
         setLocating(false);
-        toast("ok", "Facilities sorted nearest to your location.");
+        toast("ok", t("Facilities sorted nearest to your location."));
       },
       (err) => {
         setLocating(false);
-        toast("err", err.message || "Could not read your GPS position.");
+        toast("err", err.message || t("Could not read your GPS position."));
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -216,26 +218,26 @@ function GetHelpContent() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Get Emergency Help"
-        subtitle="Verified hospitals, rescue centres, ambulance & fire services, shelters, and official helplines."
+        title={t("Get Emergency Help")}
+        subtitle={t("Verified hospitals, rescue centres, ambulance & fire services, shelters, and official helplines.")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {!demo && tab === "facilities" && (
               <>
                 {myPos && (
                   <Button variant="ghost" size="sm" onClick={() => setMyPos(null)}>
-                    <RotateCcw className="h-3.5 w-3.5" /> Reset distance
+                    <RotateCcw className="h-3.5 w-3.5" /> {t("Reset distance")}
                   </Button>
                 )}
                 <Button variant="outline" size="sm" loading={locating} onClick={locateMe}>
                   <Crosshair className="h-3.5 w-3.5" />
-                  {myPos ? "Update GPS" : "Find Nearby"}
+                  {myPos ? t("Update GPS") : t("Find Nearby")}
                 </Button>
               </>
             )}
             <Link href="/assistant">
               <Button variant="navy" size="sm">
-                <Bot className="h-4 w-4" /> AI Safety Assistant
+                <Bot className="h-4 w-4" /> {t("AI Safety Assistant")}
               </Button>
             </Link>
           </div>
@@ -244,7 +246,7 @@ function GetHelpContent() {
 
       {/* Top Mode Tabs: Facilities vs Emergency Contacts */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Help sections">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Help sections")}>
           <button
             type="button"
             role="tab"
@@ -260,7 +262,7 @@ function GetHelpContent() {
                 : "border-ct-border bg-ct-surface text-ct-secondary hover:text-ct-text"
             )}
           >
-            Hospitals &amp; Rescue Facilities
+            {t("Hospitals & Rescue Facilities")}
           </button>
           <button
             type="button"
@@ -277,14 +279,14 @@ function GetHelpContent() {
                 : "border-ct-border bg-ct-surface text-ct-secondary hover:text-ct-text"
             )}
           >
-            Emergency Contacts &amp; Helplines
+            {t("Emergency Contacts & Helplines")}
           </button>
         </div>
 
         {tab === "facilities" && (
           <Button variant="outline" size="sm" onClick={() => setShowMap((v) => !v)}>
             <MapIcon className="h-4 w-4" />
-            {showMap ? "Hide Map" : "View on Map"}
+            {showMap ? t("Hide Map") : t("View on Map")}
           </Button>
         )}
       </div>
@@ -293,7 +295,7 @@ function GetHelpContent() {
         <>
           {demo && (
             <Notice>
-              Preview mode does not include live administrator facility records. View the Emergency Contacts tab for bundled official helplines and hospital numbers, or sign in to view managed facilities.
+              {t("Preview mode does not include live administrator facility records. View the Emergency Contacts tab for bundled official helplines and hospital numbers, or sign in to view managed facilities.")}
             </Notice>
           )}
 
@@ -318,7 +320,7 @@ function GetHelpContent() {
                     : "border-ct-border bg-ct-surface text-ct-secondary hover:border-[#21C7D9]/50"
                 )}
               >
-                {label}
+                {t(label)}
               </button>
             ))}
 
@@ -329,7 +331,7 @@ function GetHelpContent() {
                 onChange={(e) => setOnlyVerified(e.target.checked)}
                 className="accent-[#21C7D9]"
               />
-              Verified only
+              {t("Verified only")}
             </label>
           </div>
 
@@ -340,21 +342,21 @@ function GetHelpContent() {
                   <Search className="absolute left-3 top-3 h-4 w-4 text-ct-muted" />
                   <Input
                     className="pl-9"
-                    placeholder="Search hospital, shelter, or address"
+                    placeholder={t("Search hospital, shelter, or address")}
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
-                    aria-label="Search facilities"
+                    aria-label={t("Search facilities")}
                   />
                 </div>
                 <Select
                   value={district}
                   onChange={(e) => setDistrict(e.target.value)}
-                  aria-label="Filter by district"
+                  aria-label={t("Filter by district")}
                 >
-                  <option value="">All districts</option>
+                  <option value="">{t("All districts")}</option>
                   {districtsList.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.name}
+                      {t(d.name)}
                     </option>
                   ))}
                 </Select>
@@ -368,15 +370,15 @@ function GetHelpContent() {
               ) : filteredFacilities.length === 0 ? (
                 <EmptyState
                   icon={<Siren className="h-5 w-5" />}
-                  title={allFacilities.length ? "No facilities match your filter" : "No facility records added yet"}
+                  title={allFacilities.length ? t("No facilities match your filter") : t("No facility records added yet")}
                   text={
                     allFacilities.length
-                      ? "Try clearing the search box or choosing All categories."
-                      : "Verified hospitals, rescue centres, and shelters added by administrators appear here. Check Emergency Contacts for official directory numbers."
+                      ? t("Try clearing the search box or choosing All categories.")
+                      : t("Verified hospitals, rescue centres, and shelters added by administrators appear here. Check Emergency Contacts for official directory numbers.")
                   }
                   action={
                     <Button variant="outline" size="sm" onClick={() => setTab("contacts")}>
-                      Open Emergency Contacts
+                      {t("Open Emergency Contacts")}
                     </Button>
                   }
                 />
@@ -389,17 +391,17 @@ function GetHelpContent() {
                           <div>
                             <p className="font-bold text-ct-text">{r.name}</p>
                             <p className="mt-0.5 text-xs text-ct-muted">
-                              {TYPE_META[r.type]?.label ?? r.type}
-                              {r.district_id ? ` · ${dn.get(r.district_id)}` : ""}
+                              {t(TYPE_META[r.type]?.label ?? r.type)}
+                              {r.district_id ? ` · ${t(dn.get(r.district_id) ?? "")}` : ""}
                               {r.capacity !== undefined && r.capacity !== null
-                                ? ` · Capacity: ${r.capacity}`
+                                ? ` · ${t("Capacity:")} ${r.capacity}`
                                 : ""}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             {r.distance_km !== undefined && (
                               <Badge tone="cyan" className="tabular-nums">
-                                {r.distance_km.toFixed(1)} km
+                                {r.distance_km.toFixed(1)} {t("km")}
                               </Badge>
                             )}
                             <VerifiedBadge ok={r.verified} />
@@ -409,7 +411,7 @@ function GetHelpContent() {
                         {r.availability_status && (
                           <div className="flex items-center gap-2 text-xs">
                             <Badge tone={AVAIL_TONE[r.availability_status] ?? "neutral"} className="capitalize">
-                              Status: {r.availability_status}
+                              {t("Status:")} {t(r.availability_status)}
                             </Badge>
                           </div>
                         )}
@@ -428,7 +430,7 @@ function GetHelpContent() {
                               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                             >
                               <Phone className="h-3.5 w-3.5" />
-                              Call {r.phone}
+                              {t("Call")} {r.phone}
                             </a>
                           )}
                           <a
@@ -438,7 +440,7 @@ function GetHelpContent() {
                             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-ct-border px-3 py-1.5 text-xs font-semibold text-ct-text hover:border-[#21C7D9]"
                           >
                             <Navigation className="h-3.5 w-3.5 text-[#0b8a99] dark:text-[#21C7D9]" />
-                            Get Directions
+                            {t("Get Directions")}
                           </a>
                           <a
                             target="_blank"
@@ -446,17 +448,17 @@ function GetHelpContent() {
                             href={`https://www.openstreetmap.org/?mlat=${r.latitude}&mlon=${r.longitude}#map=15/${r.latitude}/${r.longitude}`}
                             className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-ct-border px-3 py-1.5 text-xs font-semibold text-ct-secondary hover:border-[#21C7D9] hover:text-ct-text"
                           >
-                            View on Map <ExternalLink className="h-3 w-3" />
+                            {t("View on Map")} <ExternalLink className="h-3 w-3" />
                           </a>
                         </div>
-                        <p className="text-[11px] text-ct-muted">Source: {r.source}</p>
+                        <p className="text-[11px] text-ct-muted">{t("Source:")} {r.source}</p>
                       </li>
                     ))}
                   </ul>
                   {pagedFacilities.hasMore && (
                     <div className="border-t border-ct-border p-3 text-center">
                       <Button variant="outline" size="sm" onClick={() => setFacLimit((n) => n + 20)}>
-                        Show more facilities ({pagedFacilities.remaining} remaining)
+                        {t("Show more facilities (")}{pagedFacilities.remaining} {t("remaining)")}
                       </Button>
                     </div>
                   )}
@@ -486,23 +488,22 @@ function GetHelpContent() {
           <div className="flex items-start gap-3 rounded-2xl border border-[#DC454D]/40 bg-[#DC454D]/10 p-4 text-sm text-ct-text">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC454D]" />
             <p>
-              <strong>In an emergency call the numbers directly.</strong>{" "}
-              {contactsQuery.data?.disclaimer ??
-                "Numbers below are copied from published official and public sources."}
+              <strong>{t("In an emergency call the numbers directly.")}</strong>{" "}
+              {t(contactsQuery.data?.disclaimer ?? "Numbers below are copied from published official and public sources.")}
             </p>
           </div>
 
           <div>
-            <h2 className="mb-3 text-base font-bold text-ct-text">National &amp; Provincial Helplines</h2>
+            <h2 className="mb-3 text-base font-bold text-ct-text">{t("National & Provincial Helplines")}</h2>
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {!contactsQuery.data
                 ? Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-44" />)
                 : contactsQuery.data.helplines.map((h) => (
                     <Card key={h.id} className="flex flex-col p-5">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-bold text-ct-text">{h.name}</p>
+                        <p className="font-bold text-ct-text">{t(h.name)}</p>
                         <Badge tone={CONF_META[h.confidence].tone}>
-                          {CONF_META[h.confidence].label}
+                          {t(CONF_META[h.confidence].label)}
                         </Badge>
                       </div>
                       <a
@@ -512,15 +513,15 @@ function GetHelpContent() {
                         <Phone className="h-5 w-5" />
                         {h.number}
                       </a>
-                      <p className="mt-1 text-xs text-ct-muted">{h.scope}</p>
-                      <p className="mt-3 flex-1 text-xs leading-relaxed text-ct-secondary">{h.note}</p>
+                      <p className="mt-1 text-xs text-ct-muted">{t(h.scope)}</p>
+                      <p className="mt-3 flex-1 text-xs leading-relaxed text-ct-secondary">{t(h.note)}</p>
                       <a
                         href={h.source.url}
                         target="_blank"
                         rel="noreferrer"
                         className="mt-3 inline-flex items-center gap-1 text-[11px] font-medium text-[#0b8a99] hover:underline dark:text-[#21C7D9]"
                       >
-                        Source: {h.source.title}
+                        {t("Source:")} {h.source.title}
                         <ExternalLink className="h-3 w-3 shrink-0" />
                       </a>
                     </Card>
@@ -530,10 +531,10 @@ function GetHelpContent() {
 
           <Card>
             <CardHeader
-              title="Government Hospitals Directory"
+              title={t("Government Hospitals Directory")}
               subtitle={
                 contactsQuery.data
-                  ? `${contactsQuery.data.hospitals.length} listed facilities · ${contactsQuery.data.hospitals_source.title}`
+                  ? `${t("{n} hospitals", { n: contactsQuery.data.hospitals.length })} · ${contactsQuery.data.hospitals_source.title}`
                   : ""
               }
               action={
@@ -544,7 +545,7 @@ function GetHelpContent() {
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-semibold text-[#0b8a99] hover:underline dark:text-[#21C7D9]"
                   >
-                    Source PDF <ExternalLink className="h-3 w-3" />
+                    {t("Source PDF")} <ExternalLink className="h-3 w-3" />
                   </a>
                 )
               }
@@ -554,42 +555,42 @@ function GetHelpContent() {
                 <Search className="absolute left-3 top-3 h-4 w-4 text-ct-muted" />
                 <Input
                   className="pl-9"
-                  placeholder="Search hospital name"
+                  placeholder={t("Search hospital name")}
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  aria-label="Search hospitals"
+                  aria-label={t("Search hospitals")}
                 />
               </div>
               <Select
                 value={district}
                 onChange={(e) => setDistrict(e.target.value)}
-                aria-label="Filter hospitals by district"
+                aria-label={t("Filter hospitals by district")}
               >
-                <option value="">All districts</option>
+                <option value="">{t("All districts")}</option>
                 {contactDistricts.map((x) => (
-                  <option key={x}>{x}</option>
+                  <option key={x} value={x}>{t(x)}</option>
                 ))}
               </Select>
             </div>
             {!contactsQuery.data ? (
               <Skeleton className="m-5 h-40" />
             ) : filteredHospitals.length === 0 ? (
-              <EmptyState title="No hospitals match your search" />
+              <EmptyState title={t("No hospitals match your search")} />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="border-b border-ct-border text-left text-xs uppercase tracking-wider text-ct-muted">
                     <tr>
-                      <th className="px-5 py-3">Hospital</th>
-                      <th className="px-3 py-3">District</th>
-                      <th className="px-5 py-3">Phone</th>
+                      <th className="px-5 py-3">{t("Hospital")}</th>
+                      <th className="px-3 py-3">{t("District")}</th>
+                      <th className="px-5 py-3">{t("Phone")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ct-border">
                     {pagedHospitals.visible.map((h, i) => (
                       <tr key={h.name + i} className="hover:bg-ct-soft/60">
                         <td className="px-5 py-3 font-medium text-ct-text">{h.name}</td>
-                        <td className="px-3 py-3 text-ct-secondary">{h.district}</td>
+                        <td className="px-3 py-3 text-ct-secondary">{t(h.district)}</td>
                         <td className="px-5 py-3">
                           {h.phone ? (
                             <a
@@ -600,7 +601,7 @@ function GetHelpContent() {
                               {h.phone}
                             </a>
                           ) : (
-                            <span className="text-xs text-ct-muted">Not listed</span>
+                            <span className="text-xs text-ct-muted">{t("Not listed")}</span>
                           )}
                         </td>
                       </tr>
@@ -610,7 +611,7 @@ function GetHelpContent() {
                 {pagedHospitals.hasMore && (
                   <div className="border-t border-ct-border p-3 text-center">
                     <Button variant="outline" size="sm" onClick={() => setHospLimit((n) => n + 25)}>
-                      Show more hospitals ({pagedHospitals.remaining} remaining)
+                      {t("Show more hospitals (")}{pagedHospitals.remaining} {t("remaining)")}
                     </Button>
                   </div>
                 )}

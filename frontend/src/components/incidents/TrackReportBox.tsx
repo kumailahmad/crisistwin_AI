@@ -177,7 +177,7 @@ export function TrackReportBox({
             {result.district_name && (
               <span className="inline-flex items-center gap-1">
                 <MapPin className="h-3.5 w-3.5 text-[#0b8a99] dark:text-[#21C7D9]" />
-                {result.district_name}
+                {t(result.district_name)}
               </span>
             )}
           </div>
@@ -193,7 +193,7 @@ export function TrackReportBox({
               <p className="flex items-center gap-1 font-bold text-[#0b8a99] dark:text-[#21C7D9]">
                 <ShieldCheck className="h-3.5 w-3.5" /> {t("Coordinator Note")}
               </p>
-              <p className="mt-1 text-ct-text">{result.admin_note}</p>
+              <p className="mt-1 text-ct-text">{t(result.admin_note)}</p>
             </div>
           )}
 

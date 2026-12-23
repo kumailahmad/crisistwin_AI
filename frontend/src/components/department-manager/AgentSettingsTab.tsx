@@ -130,6 +130,20 @@ export function AgentSettingsTab({
                 </span>
               </span>
             </label>
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={form.auto_cancel_invalid !== false}
+                onChange={(e) => setForm((s) => ({ ...s, auto_cancel_invalid: e.target.checked }))}
+                className="mt-0.5 accent-[#21C7D9]"
+              />
+              <span>
+                <b className="block text-sm text-white">Cancel Empty and Repeated Reports Automatically</b>
+                <span className="text-slate-400">
+                  Only empty recordings and exact repeats are cancelled. Doubtful reports still reach the department as unverified, and it can restore a cancelled one.
+                </span>
+              </span>
+            </label>
             <Field label="Department for voice reports without a matching rule">
               <Select
                 value={form.voice_department_id ?? ""}

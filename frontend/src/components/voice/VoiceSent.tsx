@@ -1,12 +1,14 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Building2, Check, CheckCircle2, Ear, Eye, Loader2, Mic } from "lucide-react";
+import { AlertTriangle, Building2, Check, CheckCircle2, Ear, Eye, Loader2, Mic, MicOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { usePolling } from "@/lib/hooks";
+import { UR } from "@/lib/i18n/ur";
 import { incidents } from "@/lib/services";
 import type { Incident, LiveReportStatus, VoiceLanguage } from "@/lib/types";
-import { VOICE_COPY } from "@/lib/voice/copy";
+import { VOICE_COPY, scriptLang } from "@/lib/voice/copy";
 import { speak } from "@/lib/voice/speak";
+import { AddInfo } from "./AddInfo";
 import { CallRescue } from "./VoiceReport";
 
 type StepState = "done" | "busy" | "warn";
@@ -33,12 +35,18 @@ export function VoiceSent({ incident, language, onNew }: { incident: Incident; l
   }, [language, refresh]);
 
   const acknowledged = Boolean(live?.acknowledged);
-  usePolling(refresh, live?.department_reached ? 10_000 : 3_000, !acknowledged);
+  const cancelled = live?.cancelled ?? null;
+  usePolling(refresh, live?.department_reached ? 10_000 : 3_000, !acknowledged && !cancelled);
 
-  const dept = live?.department_name ?? null;
+  const name = live?.department_name ?? null;
+  const dept = name && c.dir === "rtl" ? UR[name] ?? name : name;
   const reached = Boolean(live?.department_reached);
   // Never let someone in danger believe help is coming when no one has the report.
-  const stuck = !reached && (Boolean(dept) || slow || live?.workflow_status === "unassigned" || live?.workflow_status === "awaiting_verification");
+  const stuck = !reached && !cancelled && (Boolean(dept) || slow || live?.workflow_status === "unassigned" || live?.workflow_status === "awaiting_verification");
+
+  useEffect(() => {
+    if (cancelled) speak(language, cancelled === "empty" ? "cancelledEmpty" : "cancelledRepeat");
+  }, [cancelled, language]);
 
   useEffect(() => {
     if (announced.current || (!reached && !stuck)) return;
@@ -50,6 +58,26 @@ export function VoiceSent({ incident, language, onNew }: { incident: Incident; l
   const voice = live?.voice ?? null;
   const analysed = Boolean(voice && voice.status !== "pending");
   const heard = voice?.status === "understood" ? voice.transcript ?? voice.translation_ur : null;
+
+  if (cancelled) {
+    const empty = cancelled === "empty";
+    return (
+      <div dir={c.dir} lang={language} className={cn("mx-auto flex max-w-md flex-col gap-4 pb-6", c.dir === "rtl" && "ct-urdu")}>
+        <section role="alert" className="rounded-3xl border border-ct-border bg-ct-surface p-6 text-center" data-testid="voice-cancelled">
+          {empty ? <MicOff className="mx-auto h-20 w-20 text-amber-600" aria-hidden /> : <CheckCircle2 className="mx-auto h-20 w-20 text-[#15803d]" aria-hidden />}
+          <h1 className="mt-3 text-2xl font-extrabold text-ct-text">{empty ? c.cancelledEmpty : c.cancelledRepeat}</h1>
+          <button
+            type="button"
+            onClick={onNew}
+            className={cn("mt-5 flex min-h-[84px] w-full items-center justify-center gap-3 rounded-2xl text-2xl font-extrabold", empty ? "bg-[#b91c25] text-white" : "border-2 border-ct-border text-ct-text")}
+          >
+            <Mic className="h-8 w-8" aria-hidden /> {empty ? c.again : c.newReport}
+          </button>
+        </section>
+        <CallRescue text={c.call} />
+      </div>
+    );
+  }
 
   return (
     <div dir={c.dir} lang={language} className={cn("mx-auto flex max-w-md flex-col gap-4 pb-6", c.dir === "rtl" && "ct-urdu")}>
@@ -77,6 +105,10 @@ export function VoiceSent({ incident, language, onNew }: { incident: Incident; l
         />
         {reached && <Step icon={Eye} state={acknowledged ? "done" : "busy"} text={acknowledged ? c.seen : c.waitingSeen} />}
       </ol>
+
+      {live && live.missing.length > 0 && (
+        <AddInfo incident={incident} missing={live.missing} copy={c} onAdded={refresh} />
+      )}
 
       <CallRescue text={c.call} />
       <button type="button" onClick={onNew} className="min-h-[56px] rounded-2xl border-2 border-ct-border text-lg font-bold text-ct-text">
@@ -111,7 +143,7 @@ function Step({ icon: Icon, state, text, detail }: { icon: typeof Mic; state: St
       </span>
       <div className="min-w-0 flex-1 pt-2">
         <p className="text-lg font-bold text-ct-text">{text}</p>
-        {detail && <p className="mt-1 text-base text-ct-secondary">{detail}</p>}
+        {detail && <p lang={scriptLang(detail)} className="mt-1 text-base text-ct-secondary">{detail}</p>}
       </div>
       <span className="pt-3" aria-hidden>
         {state === "done" ? (

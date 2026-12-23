@@ -89,7 +89,7 @@ export function WelcomeHero() {
   useEffect(() => {
     const tick = () => {
       const now = new Date();
-      setHour(now.getHours());
+      setHour((now.getUTCHours() + 5) % 24); // Pakistan time, like the clock beside it
       setClock(now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Karachi" }));
     };
     tick();
@@ -136,7 +136,7 @@ export function WelcomeHero() {
       ),
       value: place?.w ? (place.w.temperature_c === null ? "–" : `${Math.round(place.w.temperature_c)}°`) : t("Live"),
       label: place?.w
-        ? `${place.name} · ${t(place.w.condition)}`
+        ? `${t(place.name)} · ${t(place.w.condition)}`
         : askGps
           ? locating
             ? t("Locating…")
@@ -197,7 +197,7 @@ export function WelcomeHero() {
               <span>
                 {t("Press and speak")}
                 <span className="ct-urdu block text-sm font-semibold text-white/90" dir="rtl">
-                  اردو · پښتو · بلوچی
+                  اردو · <span lang="ps">پښتو</span> · بلوچی
                 </span>
               </span>
             </Link>

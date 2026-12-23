@@ -6,10 +6,12 @@ import { Eye, EyeOff, KeyRound, PlayCircle } from "lucide-react";
 import { Logo } from "@/components/layout/Logo";
 import { DuskSky, Mountains } from "@/components/Mountains";
 import { Button, Card, Field, Input, Notice } from "@/components/ui";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { auth } from "@/lib/services";
 
 function LoginForm() {
+  const { t } = useT();
   const { user, login, register, logout, continueAsGuest } = useAuth();
   const router = useRouter();
   const sp = useSearchParams();
@@ -30,8 +32,8 @@ function LoginForm() {
     if (user && !submitting.current && !verifyBanner) router.replace(next);
   }, [user, next, router, verifyBanner]);
 
-  const emailErr = email && !/^\S+@\S+\.\S+$/.test(email) ? "Enter a valid email address" : undefined;
-  const pwErr = (mode === "register" || mode === "reset") && password && password.length < 8 ? "At least 8 characters" : undefined;
+  const emailErr = email && !/^\S+@\S+\.\S+$/.test(email) ? t("Enter a valid email address") : undefined;
+  const pwErr = (mode === "register" || mode === "reset") && password && password.length < 8 ? t("At least 8 characters") : undefined;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -52,7 +54,7 @@ function LoginForm() {
       }
       if (mode === "reset") {
         await auth.resetPassword({ email, code: resetCode, new_password: password });
-        setResetNotice("Password updated. You can now sign in with your new password.");
+        setResetNotice(t("Password updated. You can now sign in with your new password."));
         setMode("login");
         setPassword("");
         setResetCode("");
@@ -63,7 +65,7 @@ function LoginForm() {
       if (me.role === "admin") {
         await logout();
         submitting.current = false;
-        setErr("Administrators sign in through the private staff portal.");
+        setErr(t("Administrators sign in through the private staff portal."));
         return;
       }
       if (me.role === "department") {
@@ -81,7 +83,7 @@ function LoginForm() {
 
   async function askReset() {
     if (!email || emailErr) {
-      setErr("Enter your account email address first.");
+      setErr(t("Enter your account email address first."));
       return;
     }
     setBusy(true);
@@ -107,37 +109,37 @@ function LoginForm() {
         <Card className="p-7">
           {verifyBanner ? (
             <div className="space-y-4">
-              <h1 className="text-xl font-bold text-white">Account created</h1>
+              <h1 className="text-xl font-bold text-white">{t("Account created")}</h1>
               <Notice tone="cyan">{verifyBanner}</Notice>
               <div className="flex gap-2">
                 <Button className="flex-1" onClick={() => router.replace("/profile")}>
-                  Go to Profile &amp; verify
+                  {t("Go to Profile & verify")}
                 </Button>
                 <Button variant="outline" onClick={() => router.replace(next)}>
-                  Continue
+                  {t("Continue")}
                 </Button>
               </div>
             </div>
           ) : (
             <>
               <h1 className="text-xl font-bold text-white">
-                {mode === "login" ? "Citizen sign-in" : mode === "register" ? "Create citizen account" : "Reset password"}
+                {mode === "login" ? t("Citizen sign-in") : mode === "register" ? t("Create citizen account") : t("Reset password")}
               </h1>
               <p className="mt-1 text-sm text-slate-400">
                 {mode === "login"
-                  ? "Sign in to view district alerts, track reports, and locate emergency help."
+                  ? t("Sign in to view district alerts, track reports, and locate emergency help.")
                   : mode === "register"
-                    ? "Free account for Balochistan residents and volunteers."
-                    : "Enter the one-time reset code issued for your account."}
+                    ? t("Free account for Balochistan residents and volunteers.")
+                    : t("Enter the one-time reset code issued for your account.")}
               </p>
 
               <form onSubmit={submit} className="mt-5 space-y-4" noValidate>
                 {mode === "register" && (
-                  <Field label="Full name">
+                  <Field label={t("Full name")}>
                     <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
                   </Field>
                 )}
-                <Field label="Email" error={emailErr}>
+                <Field label={t("Email")} error={emailErr}>
                   <Input
                     type="email"
                     required
@@ -148,16 +150,16 @@ function LoginForm() {
                   />
                 </Field>
                 {mode === "reset" && (
-                  <Field label="One-time reset code">
+                  <Field label={t("One-time reset code")}>
                     <div className="flex gap-2">
-                      <Input value={resetCode} onChange={(e) => setResetCode(e.target.value)} placeholder="Paste code" />
+                      <Input value={resetCode} onChange={(e) => setResetCode(e.target.value)} placeholder={t("Paste code")} />
                       <Button type="button" variant="outline" size="sm" onClick={askReset} loading={busy}>
-                        Request
+                        {t("Request")}
                       </Button>
                     </div>
                   </Field>
                 )}
-                <Field label={mode === "reset" ? "New password" : "Password"} error={pwErr}>
+                <Field label={mode === "reset" ? t("New password") : t("Password")} error={pwErr}>
                   <div className="relative">
                     <Input
                       type={show ? "text" : "password"}
@@ -170,7 +172,7 @@ function LoginForm() {
                     <button
                       type="button"
                       onClick={() => setShow((s) => !s)}
-                      aria-label={show ? "Hide password" : "Show password"}
+                      aria-label={show ? t("Hide password") : t("Show password")}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
                     >
                       {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -189,7 +191,7 @@ function LoginForm() {
                   className="w-full"
                   disabled={!email || !password || (mode === "reset" && !resetCode)}
                 >
-                  {mode === "login" ? "Sign in" : mode === "register" ? "Create account" : "Reset password"}
+                  {mode === "login" ? t("Sign in") : mode === "register" ? t("Create account") : t("Reset password")}
                 </Button>
               </form>
 
@@ -203,7 +205,7 @@ function LoginForm() {
                     setResetNotice(null);
                   }}
                 >
-                  {mode === "login" ? "No account? Register" : "Back to sign-in"}
+                  {mode === "login" ? t("No account? Register") : t("Back to sign-in")}
                 </button>
                 {mode !== "reset" && (
                   <button
@@ -215,14 +217,14 @@ function LoginForm() {
                       setResetNotice(null);
                     }}
                   >
-                    <KeyRound className="h-3 w-3" /> Forgot password?
+                    <KeyRound className="h-3 w-3" /> {t("Forgot password?")}
                   </button>
                 )}
               </div>
 
               <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
                 <span className="h-px flex-1 bg-line" />
-                or
+                {t("or")}
                 <span className="h-px flex-1 bg-line" />
               </div>
               <Button
@@ -234,11 +236,11 @@ function LoginForm() {
                 }}
               >
                 <PlayCircle className="h-4 w-4" />
-                Continue as Guest
+                {t("Continue as Guest")}
               </Button>
               <div className="mt-4">
                 <Notice tone="cyan">
-                  Guest access lets you submit emergency reports, view verified alerts, find hospitals, and use the AI safety assistant without an account.
+                  {t("Guest access lets you submit emergency reports, view verified alerts, find hospitals, and use the AI safety assistant without an account.")}
                 </Notice>
               </div>
             </>
@@ -246,7 +248,7 @@ function LoginForm() {
         </Card>
         <p className="mt-5 text-center text-xs text-slate-500">
           <Link href="/" className="hover:text-cyan-300">
-            ← Back to home
+            {t("← Back to home")}
           </Link>
         </p>
       </div>

@@ -14,6 +14,7 @@ import { ProviderHttpError } from "../server/intelligence/errors";
 import { AiMetrics } from "../server/intelligence/metrics";
 import type { Transcription } from "../server/intelligence/transcription";
 import { requestHasAudio, type GenerateRequest, type ProviderAdapter, type ProviderId } from "../server/intelligence/types";
+import { addReportInfo, missingReportInfo } from "../server/reportInfo";
 import { enqueueIncidentAnalysis } from "../server/jobs";
 import { buildPrivacySafeDispatchPayload } from "../server/routingAgent";
 import { defaultAgentConfig, getStore, isPubliclyConfirmed, type Store, type StoredIncident } from "../server/store";
@@ -175,12 +176,98 @@ test("voice: AI outage does not delay dispatch, and a retry only adds the transc
   assert.equal(s.incidentAssignments.filter((a) => a.incident_id === inc.id).length, 1);
 });
 
-test("voice: silence is held for a person instead of being dispatched", async () => {
+const silent = () => heard({ speech_present: false, transcript: "", understanding_confidence: 0, is_emergency_report: false, incident_category: null });
+
+test("check: an empty recording with nothing else is cancelled, and stays restorable by PDMA", async () => {
   const s = setup();
   const inc = voiceIncident(s, "ur");
-  await run(s, engine(BOTH, () => heard({ speech_present: false, transcript: "", understanding_confidence: 0 })).engine);
+  inc.contact_phone = null;
+  await run(s, engine(BOTH, silent).engine);
   assert.equal(inc.voice_note?.status, "no_speech");
+  assert.equal(inc.status, "rejected");
+  assert.equal(inc.auto_cancel?.code, "empty");
+  assert.equal(inc.auto_cancel?.department_id, 2);
   assert.ok(!inc.assigned_department_id);
+});
+
+test("check: silence with a phone number, a tapped picture or a photo still reaches PDMA", async () => {
+  for (const clue of [
+    { contact_phone: "0300 1234567" },
+    { contact_phone: null, type: "medical" },
+    { contact_phone: null, media_blobs: [{ id: 1, sha256: "p", data: Buffer.from("x"), content_type: "image/jpeg" }] },
+  ]) {
+    const s = setup();
+    const inc = Object.assign(voiceIncident(s, "ur"), clue) as StoredIncident;
+    await run(s, engine(BOTH, silent).engine);
+    assert.ok(inc.assigned_department_id, JSON.stringify(Object.keys(clue)));
+    assert.ok(inc.ai_doubts?.includes("silent"));
+    assert.equal(isPubliclyConfirmed(inc), false);
+  }
+});
+
+test("check: the same recording again is cancelled, unless it brings something new", async () => {
+  const s = setup();
+  const first = voiceIncident(s, "ps");
+  await run(s, engine(BOTH, () => heard()).engine);
+  const again = voiceIncident(s, "ps");
+  again.voice_note!.sha256 = first.voice_note!.sha256;
+  await run(s, engine(BOTH, () => heard()).engine);
+  assert.equal(again.auto_cancel?.code, "duplicate");
+  assert.equal(again.auto_cancel?.duplicate_code, first.code);
+  assert.equal(first.status, "response_assigned", "the first report is untouched");
+
+  const withPlace = Object.assign(voiceIncident(s, "ps"), { latitude: 30.18, longitude: 66.99 });
+  withPlace.voice_note!.sha256 = first.voice_note!.sha256;
+  await run(s, engine(BOTH, () => heard()).engine);
+  assert.ok(!withPlace.auto_cancel);
+  assert.ok(withPlace.assigned_department_id);
+  assert.ok(withPlace.ai_doubts?.includes("possible_duplicate"));
+});
+
+test("check: two people reporting the same event are both kept", async () => {
+  const s = setup();
+  const a = voiceIncident(s, "ur");
+  const b = voiceIncident(s, "ur");
+  b.contact_phone = "0311 7654321";
+  await run(s, engine(BOTH, () => heard()).engine);
+  assert.ok(a.assigned_department_id && b.assigned_department_id);
+});
+
+test("check: a report AI thinks is not an emergency is delivered with a doubt, never cancelled", async () => {
+  const s = setup();
+  const inc = voiceIncident(s, "ur");
+  await run(s, engine(BOTH, () => heard({ is_emergency_report: false, incident_category: null })).engine);
+  assert.equal(inc.assigned_department_id, 2);
+  assert.ok(!inc.auto_cancel);
+  assert.ok(inc.ai_doubts?.includes("not_emergency"));
+});
+
+test("check: an AI outage never cancels, and a restored report is not cancelled again", async () => {
+  const s = setup();
+  const inc = voiceIncident(s, "ur");
+  inc.contact_phone = null;
+  await run(s, engine(BOTH, () => { throw new Error("down"); }).engine);
+  assert.ok(!inc.auto_cancel);
+  assert.ok(inc.assigned_department_id);
+
+  const back = voiceIncident(s, "ur");
+  back.contact_phone = null;
+  back.auto_cancel = { code: "empty", duplicate_code: null, at: "", department_id: 2, restored_at: "2026-12-23T00:00:00Z" };
+  await run(s, engine(BOTH, silent).engine);
+  assert.notEqual(back.status, "rejected");
+});
+
+test("add info: place and phone fill what is missing; closed reports refuse", () => {
+  const s = setup();
+  const inc = voiceIncident(s, "ur");
+  inc.contact_phone = null;
+  assert.deepEqual(missingReportInfo(inc), ["place", "photo", "phone"]);
+  assert.equal(addReportInfo(s, inc, { latitude: null, longitude: null, phone: "abc", photo: null }).ok, false);
+  assert.equal(addReportInfo(s, inc, { latitude: "30.18", longitude: "66.99", phone: "0300 1234567", photo: null }).ok, true);
+  assert.deepEqual(missingReportInfo(inc), ["photo"]);
+  assert.equal(addReportInfo(s, inc, { latitude: "31.5", longitude: "74.3", phone: null, photo: null }).ok, false, "outside Balochistan");
+  inc.status = "resolved";
+  assert.equal(addReportInfo(s, inc, { latitude: null, longitude: null, phone: "0300 1234567", photo: null }).ok, false);
 });
 
 test("voice: with no department set up the report is not shown as delivered", async () => {

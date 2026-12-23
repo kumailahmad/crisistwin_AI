@@ -275,6 +275,7 @@ export function defaultAgentConfig(): AgentConfiguration {
     notify_admin_on_unassigned: true,
     notify_admin_on_ai_failure: true,
     direct_voice_dispatch: true,
+    auto_cancel_invalid: true,
     voice_department_id: null,
     updated_at: new Date().toISOString(),
   };

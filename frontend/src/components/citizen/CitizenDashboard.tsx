@@ -3,10 +3,10 @@ import Link from "next/link";
 import {
   ArrowRight,
   Bot,
+  Building2,
   ClipboardCheck,
   Hospital,
   LogIn,
-  Mic,
   Phone,
   Radar,
   ShieldAlert,
@@ -17,6 +17,8 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { useAsync } from "@/lib/hooks";
 import { alerts as alertsApi, incidents as incidentsApi } from "@/lib/services";
 import type { AlertItem } from "@/lib/types";
+import { PDMA, pdmaTel } from "@/lib/data/pdma";
+import { PdmaContact } from "./PdmaContact";
 import { WelcomeHero } from "./WelcomeHero";
 import { useT } from "@/lib/i18n/LanguageContext";
 
@@ -31,8 +33,8 @@ type Tile = { title: string; detail: string; href: string; icon: typeof Hospital
 
 /** Big picture buttons: one word + one icon, readable without much reading. */
 const BIG_TILES: Tile[] = [
-  { title: "Report by voice", detail: "Urdu, Pashto, Balochi", href: "/voice", icon: Mic, tone: "from-[#DC454D] to-[#b4232c] text-white" },
-  { title: "Call 1122", detail: "Rescue, free call", href: "tel:1122", icon: Phone, tone: "from-[#16A34A] to-[#0f7a37] text-white", external: true },
+  { title: "Call 1122", detail: "Rescue, free call", href: "tel:1122", icon: Phone, tone: "from-[#DC454D] to-[#b4232c] text-white", external: true },
+  { title: "Call PDMA", detail: "Control room", href: pdmaTel(PDMA.controlRoom), icon: Building2, tone: "from-[#15803d] to-[#0f5f2e] text-white", external: true },
   { title: "Alerts", detail: "Official warnings", href: "/alerts", icon: ShieldAlert, tone: "from-[#f59e0b] to-[#c2410c] text-white" },
   { title: "Weather & map", detail: "Your area, live", href: "/live", icon: Radar, tone: "from-[#0891b2] to-[#1e40af] text-white" },
   { title: "Ask AI", detail: "Safety help in Urdu", href: "/assistant", icon: Bot, tone: "from-[#7c3aed] to-[#4338ca] text-white" },
@@ -62,7 +64,7 @@ function AlertRow({ alert }: { alert: AlertItem }) {
           </div>
           <p className="mt-0.5 line-clamp-2 text-xs text-ct-secondary">{alert.message}</p>
           <p className="mt-1 text-[11px] text-ct-muted">
-            {(alert.district_names ?? []).join(", ") || t("Balochistan")} · {formatTime(alert.published_at ?? alert.created_at)}
+            {(alert.district_names ?? []).map((n) => t(n)).join("، ") || t("Balochistan")} · {formatTime(alert.published_at ?? alert.created_at)}
           </p>
         </div>
       </Link>
@@ -174,6 +176,8 @@ export function CitizenDashboard({ initialAlerts }: { initialAlerts?: AlertItem[
             </span>
             <ArrowRight className="h-5 w-5 shrink-0 text-ct-muted transition group-hover:translate-x-0.5 rtl:rotate-180" aria-hidden />
           </Link>
+
+          <PdmaContact />
 
           {!user && !guestChosen && (
             <section

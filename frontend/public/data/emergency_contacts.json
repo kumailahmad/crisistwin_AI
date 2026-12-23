@@ -29,6 +29,32 @@
    }
   },
   {
+   "id": "pdma-bal-control-room",
+   "name": "PDMA Balochistan control room",
+   "number": "081-9241133",
+   "category": "disaster",
+   "scope": "Provincial emergency operations centre, Quetta",
+   "confidence": "official",
+   "note": "Control room number on the PDMA Balochistan website. The site does not list opening hours.",
+   "source": {
+    "title": "PDMA Balochistan: contact page",
+    "url": "https://www.pdma.gob.pk/contact-us"
+   }
+  },
+  {
+   "id": "pdma-bal-office",
+   "name": "PDMA Balochistan office",
+   "number": "081-9241118",
+   "category": "disaster",
+   "scope": "Provincial Disaster Management Authority, Quetta",
+   "confidence": "official",
+   "note": "Office number on the PDMA Balochistan website. Address: Airport Road, Shaikh Manda, Quetta 87300.",
+   "source": {
+    "title": "PDMA Balochistan: contact page",
+    "url": "https://www.pdma.gob.pk/contact-us"
+   }
+  },
+  {
    "id": "edhi-115",
    "name": "Edhi ambulance",
    "number": "115",
@@ -52,19 +78,6 @@
    "source": {
     "title": "ProPakistani: Govt launches new emergency helpline nationwide",
     "url": "https://propakistani.pk/2025/08/16/govt-launches-new-emergency-helpline-nationwide/"
-   }
-  },
-  {
-   "id": "pdma-bal-office",
-   "name": "PDMA Balochistan (office line)",
-   "number": "+92 81 288 0245",
-   "category": "disaster",
-   "scope": "Provincial Disaster Management Authority, Quetta",
-   "confidence": "outdated",
-   "note": "From a 2011 UNHCR directory (Airport Road, near Chiltan Housing Scheme, Quetta). Verify with PDMA Balochistan before relying on it. Do not confuse with 1700, which is the Khyber Pakhtunkhwa PDMA helpline.",
-   "source": {
-    "title": "UNHCR directory: PDMA Balochistan (2011)",
-    "url": "https://www.unhcr.org/node/4528"
    }
   },
   {

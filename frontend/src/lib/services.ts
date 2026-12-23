@@ -53,6 +53,9 @@ import type {
   WorkflowStatus,
   LiveReportStatus,
   VoiceLanguage,
+  AutoCancel,
+  MissingReportInfo,
+  ReportDoubt,
   VoiceNoteInfo,
 } from "@/lib/types";
 
@@ -591,6 +594,21 @@ export const incidents = {
     // Village networks are slow: give the recording time to upload.
     return api<Incident>("/incidents", { method: "POST", body: fd, timeoutMs: 90_000 });
   },
+  addInfo: (
+    who: { code: string; verification_code: string },
+    info: { place?: { latitude: number; longitude: number }; phone?: string; photo?: File }
+  ) => {
+    const fd = new FormData();
+    fd.append("code", who.code);
+    fd.append("verification_code", who.verification_code);
+    if (info.place) {
+      fd.append("latitude", String(info.place.latitude));
+      fd.append("longitude", String(info.place.longitude));
+    }
+    if (info.phone) fd.append("contact_phone", info.phone);
+    if (info.photo) fd.append("photo", info.photo, info.photo.name);
+    return api<{ missing: MissingReportInfo[] }>("/incidents/add-info", { method: "POST", body: fd, timeoutMs: 90_000 });
+  },
   live: (b: { code: string; verification_code: string }) =>
     api<LiveReportStatus>("/incidents/live", { method: "POST", json: b }),
   voice: async (id: number): Promise<string> => URL.createObjectURL(await api<Blob>(`/incidents/${id}/voice`)),
@@ -673,6 +691,8 @@ export interface DepartmentPortalItem {
     photo_count: number;
     voice: VoiceNoteInfo | null;
     verified: boolean;
+    doubts: ReportDoubt[];
+    auto_cancel: AutoCancel | null;
     media: { id: number; checked: boolean }[];
     created_at: string;
     history: Incident["history"];
@@ -845,9 +865,12 @@ export const departmentPortal = {
       departments: Department[];
       forward_to: { id: number; name: string }[];
       items: DepartmentPortalItem[];
+      cancelled: NonNullable<DepartmentPortalItem["incident"]>[];
     }>(
       `/department-portal/assignments${departmentId ? `?department_id=${departmentId}` : ""}`
     ),
+  restore: (incidentId: number) =>
+    api<{ assignment: IncidentAssignment }>(`/department-portal/cancelled/${incidentId}/restore`, { method: "POST" }),
   forward: (assignmentId: number, b: { department_id: number; note?: string | null }) =>
     api<{ assignment: IncidentAssignment }>(`/department-portal/assignments/${assignmentId}/forward`, { method: "POST", json: b }),
   respond: (

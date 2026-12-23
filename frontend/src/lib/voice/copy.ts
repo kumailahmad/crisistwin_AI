@@ -39,6 +39,10 @@ export interface VoiceCopy {
   heard: string;
   unclear: string;
   newReport: string;
+  addMore: string;
+  sendPlace: string;
+  cancelledEmpty: string;
+  cancelledRepeat: string;
   types: { flood: string; fire: string; earthquake: string; road_accident: string; medical: string; missing_person: string };
 }
 
@@ -76,6 +80,10 @@ export const VOICE_COPY: Record<VoiceLanguage, VoiceCopy> = {
     heard: "ہم نے یہ سنا",
     unclear: "مشین پوری بات نہیں سمجھی۔ ادارے کے لوگ آپ کی آواز خود سنیں گے",
     newReport: "نئی رپورٹ",
+    addMore: "مدد جلدی پہنچے، اس لیے یہ بھی بھیجیں",
+    sendPlace: "میری جگہ بھیجیں",
+    cancelledEmpty: "ہم نے کوئی آواز نہیں سنی، اس لیے رپورٹ منسوخ ہو گئی۔ دوبارہ بولیں",
+    cancelledRepeat: "آپ کی یہ رپورٹ پہلے ہی مل چکی ہے۔ دوبارہ بھیجنے کی ضرورت نہیں",
     types: { flood: "سیلاب", fire: "آگ", earthquake: "زلزلہ", road_accident: "حادثہ", medical: "بیمار / زخمی", missing_person: "گمشدہ" },
   },
   ps: {
@@ -111,6 +119,10 @@ export const VOICE_COPY: Record<VoiceLanguage, VoiceCopy> = {
     heard: "موږ دا واورېدل",
     unclear: "ماشین ټوله خبره ونه پوهېده. د ادارې خلک به ستاسو غږ پخپله واوري",
     newReport: "نوی راپور",
+    addMore: "د ژر مرستې لپاره دا هم ولېږئ",
+    sendPlace: "زما ځای ولېږئ",
+    cancelledEmpty: "موږ هېڅ غږ وانه ورېد، راپور لغوه شو. بیا ووایئ",
+    cancelledRepeat: "ستاسو دا راپور مخکې رسېدلی دی. بیا لېږلو ته اړتیا نشته",
     types: { flood: "سېلاب", fire: "اور", earthquake: "زلزله", road_accident: "حادثه", medical: "ناروغ / ټپي", missing_person: "ورک" },
   },
   bal: {
@@ -146,6 +158,10 @@ export const VOICE_COPY: Record<VoiceLanguage, VoiceCopy> = {
     heard: "ما اے اِشکُت",
     unclear: "مشینا سرجمیں ھبر سرپد نہ بوت۔ ادارہ ئے مردم شمئے توارا وت گوش دارنت",
     newReport: "نوکیں رپورٹ",
+    addMore: "زوت کمک ءِ واستا اے ھم دیم بدئے اِت",
+    sendPlace: "منی جاگہا دیم بدئے اِت",
+    cancelledEmpty: "ما ھچ توار نہ اِشکُت، رپورٹ کینسل بوت۔ پدا بگوش اِت",
+    cancelledRepeat: "شمئے اے رپورٹ پیسرا رَستگ۔ پدا دیم دئیگ ئے زلورت نیست",
     types: { flood: "ھار", fire: "آس", earthquake: "زمین چنڈ", road_accident: "حادثہ", medical: "نادراہ / ٹپّی", missing_person: "گار" },
   },
   en: {
@@ -181,11 +197,18 @@ export const VOICE_COPY: Record<VoiceLanguage, VoiceCopy> = {
     heard: "We heard this",
     unclear: "The computer did not understand everything. People at the department will listen to your voice",
     newReport: "New report",
+    addMore: "Send these too, so help comes faster",
+    sendPlace: "Send my place",
+    cancelledEmpty: "We heard no voice, so this report was cancelled. Please speak again",
+    cancelledRepeat: "We already have this report. You do not need to send it again",
     types: { flood: "Flood", fire: "Fire", earthquake: "Earthquake", road_accident: "Accident", medical: "Sick / injured", missing_person: "Missing" },
   },
 };
 
 export const VOICE_LANGUAGE_ORDER: VoiceLanguage[] = ["ur", "ps", "bal", "en"];
+/** Letters Urdu does not use. Such text needs the Pashto font whatever language was picked. */
+export const scriptLang = (text: string | null | undefined): "ps" | undefined => (/[ټډړږښڅځڼېۍګ]/.test(text ?? "") ? "ps" : undefined);
+
 const KEY = "ct_voice_lang";
 const PHONE_KEY = "ct_voice_phone";
 

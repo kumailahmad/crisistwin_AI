@@ -110,9 +110,6 @@ export function voiceDispatchBlockers(inc: StoredIncident): string[] {
   if (!inc.routing_recommendation?.department_id) {
     blockers.push("No PDMA or other department is set up to receive voice reports.");
   }
-  if (inc.voice_note?.status === "no_speech" && inc.media_blobs.length === 0) {
-    blockers.push("Nobody was heard speaking in the recording and no photo was sent.");
-  }
   return blockers;
 }
 

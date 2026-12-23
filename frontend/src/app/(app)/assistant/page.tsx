@@ -15,6 +15,7 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import { ConfirmDialog, Textarea } from "@/components/ui";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { cn } from "@/lib/cn";
 import { STATIC_DISTRICT_OPTIONS } from "@/lib/data/districtsStatic";
@@ -129,6 +130,7 @@ function formatChatError(err: { status?: number; message?: string }): string {
 }
 
 function AssistantContent() {
+  const { t, lang: appLang } = useT();
   const { user } = useAuth();
   const router = useRouter();
   const sp = useSearchParams();
@@ -187,6 +189,9 @@ function AssistantContent() {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [msgs, storeKey, hydrated]);
 
+  // Start in the app's language; the buttons above still switch it.
+  useEffect(() => setLang(appLang), [appLang]);
+
   const isRtl = lang === "ur" || lang === "bal";
 
   function handleBack() {
@@ -222,7 +227,7 @@ function AssistantContent() {
     }
     const Ctor = getSpeechConstructor();
     if (!Ctor) {
-      setVoiceNote("Voice input is not supported in this browser. Type your message below.");
+      setVoiceNote(t("Voice input is not supported in this browser. Type your message below."));
       return;
     }
     setVoiceNote(null);
@@ -241,8 +246,8 @@ function AssistantContent() {
         setListening(false);
         setVoiceNote(
           ev.error === "not-allowed"
-            ? "Microphone permission denied. Allow mic access or type below."
-            : "Could not capture voice input. Please type your message."
+            ? t("Microphone permission denied. Allow mic access or type below.")
+            : t("Could not capture voice input. Please type your message.")
         );
       };
       rec.onend = () => setListening(false);
@@ -251,7 +256,7 @@ function AssistantContent() {
       rec.start();
     } catch {
       setListening(false);
-      setVoiceNote("Voice input could not be started.");
+      setVoiceNote(t("Voice input could not be started."));
     }
   }
 
@@ -355,7 +360,7 @@ function AssistantContent() {
             <button
               type="button"
               onClick={handleBack}
-              aria-label="Back to dashboard"
+              aria-label={t("Back to dashboard")}
               className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-ct-border bg-ct-surface text-ct-text transition hover:border-[#21C7D9] hover:bg-ct-soft"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -364,8 +369,8 @@ function AssistantContent() {
               <Bot className="h-4 w-4" />
             </div>
             <h1 className="truncate text-sm font-bold tracking-tight text-ct-text sm:text-base">
-              <span className="sm:hidden">AI Assistant</span>
-              <span className="hidden sm:inline">CRISISTWIN AI Assistant</span>
+              <span className="sm:hidden">{t("AI Assistant")}</span>
+              <span className="hidden sm:inline">{t("CRISISTWIN AI Assistant")}</span>
             </h1>
           </div>
 
@@ -398,8 +403,8 @@ function AssistantContent() {
               type="button"
               onClick={() => setConfirmClear(true)}
               disabled={!msgs.length && !busy}
-              aria-label="Clear conversation"
-              title="Clear conversation"
+              aria-label={t("Clear conversation")}
+              title={t("Clear conversation")}
               className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-ct-border bg-ct-surface text-ct-secondary transition hover:border-[#DC454D]/60 hover:text-[#DC454D] disabled:opacity-40"
             >
               <Trash2 className="h-4 w-4" />
@@ -417,7 +422,7 @@ function AssistantContent() {
                 <Bot className="h-6 w-6" />
               </div>
               <h2 className="mt-3 text-base font-bold text-ct-text sm:text-lg">
-                Welcome to CRISISTWIN AI
+                {t("Welcome to CRISISTWIN AI")}
               </h2>
               <p
                 dir={isRtl ? "rtl" : "ltr"}
@@ -486,7 +491,7 @@ function AssistantContent() {
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DC454D]/50 bg-ct-surface px-3 py-1 text-xs font-semibold text-[#991b1b] transition hover:bg-[#DC454D]/15 disabled:opacity-50 dark:text-red-100"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        Retry
+                        {t("Retry")}
                       </button>
                     </div>
                   )}
@@ -499,7 +504,7 @@ function AssistantContent() {
             <div className="flex items-center justify-between gap-2 rounded-xl border border-ct-border bg-ct-surface/70 px-3.5 py-2.5 text-xs text-ct-muted">
               <span className="flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin text-cyan-700 dark:text-[#21C7D9]" />
-                Thinking…
+                {t("Thinking…")}
               </span>
               <button
                 type="button"
@@ -509,7 +514,7 @@ function AssistantContent() {
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-ct-border px-2.5 py-1 text-[11px] font-semibold text-ct-text hover:border-[#DC454D]"
               >
-                <Square className="h-3 w-3" /> Stop
+                <Square className="h-3 w-3" /> {t("Stop")}
               </button>
             </div>
           )}
@@ -537,8 +542,8 @@ function AssistantContent() {
                 type="button"
                 onClick={toggleVoice}
                 disabled={busy}
-                aria-label={listening ? "Stop voice input" : "Voice input"}
-                title={listening ? "Stop voice input" : "Speak your question"}
+                aria-label={listening ? t("Stop voice input") : t("Voice input")}
+                title={listening ? t("Stop voice input") : t("Speak your question")}
                 className={cn(
                   "grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition disabled:opacity-45",
                   listening
@@ -563,12 +568,12 @@ function AssistantContent() {
               placeholder={PLACEHOLDER[lang]}
               className={cn("min-h-[44px] max-h-32 flex-1 resize-none py-2.5 text-sm", isRtl && "font-urdu")}
               rows={1}
-              aria-label="Message"
+              aria-label={t("Message")}
             />
             <button
               type="submit"
               disabled={busy || !text.trim()}
-              aria-label="Send message"
+              aria-label={t("Send message")}
               className="grid h-11 min-w-[48px] shrink-0 place-items-center rounded-xl bg-[#0B1424] px-3.5 text-white transition hover:bg-[#11243A] disabled:opacity-40 dark:bg-[#21C7D9] dark:text-[#0B1424] dark:hover:bg-[#3ad3e4]"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -579,9 +584,9 @@ function AssistantContent() {
 
       <ConfirmDialog
         open={confirmClear}
-        title="Clear conversation?"
-        confirmLabel="Clear chat"
-        message="This deletes your local chat messages for this session."
+        title={t("Clear conversation?")}
+        confirmLabel={t("Clear chat")}
+        message={t("This deletes your local chat messages for this session.")}
         onClose={() => setConfirmClear(false)}
         onConfirm={handleClearChat}
       />

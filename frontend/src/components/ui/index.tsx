@@ -1,4 +1,5 @@
 "use client";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { AlertTriangle, CheckCircle2, Inbox, Loader2, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useId, useState } from "react";
 import { cn } from "@/lib/cn";
@@ -139,15 +140,17 @@ export function RiskBadge({ category }: { category: string }) {
   );
 }
 
-export const VerifiedBadge = ({ ok }: { ok: boolean }) =>
-  ok ? (
+export function VerifiedBadge({ ok }: { ok: boolean }) {
+  const { t } = useT();
+  return ok ? (
     <Badge tone="green">
       <CheckCircle2 className="h-3 w-3" />
-      Verified
+      {t("Verified")}
     </Badge>
   ) : (
-    <Badge tone="amber">Unverified</Badge>
+    <Badge tone="amber">{t("Unverified")}</Badge>
   );
+}
 
 /* ---------- Form ---------- */
 const field =
@@ -217,7 +220,9 @@ export const EmptyState = ({
   </div>
 );
 
-export const ErrorState = ({ message, onRetry }: { message: string; onRetry?: () => void }) => (
+export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const { t } = useT();
+  return (
   <div
     role="alert"
     className="flex items-start gap-3 rounded-xl border border-[#DC454D]/35 bg-[#DC454D]/10 p-4 text-sm text-[#991b1b] dark:text-red-200"
@@ -226,11 +231,12 @@ export const ErrorState = ({ message, onRetry }: { message: string; onRetry?: ()
     <div className="flex-1">{message}</div>
     {onRetry && (
       <button onClick={onRetry} className="text-xs font-semibold underline">
-        Retry
+        {t("Retry")}
       </button>
     )}
   </div>
-);
+  );
+}
 
 export const Notice = ({
   tone = "amber",
@@ -310,6 +316,7 @@ export function Modal({
   children: React.ReactNode;
   wide?: boolean;
 }) {
+  const { t } = useT();
   const id = useId();
   useEffect(() => {
     if (!open) return;
@@ -338,7 +345,7 @@ export function Modal({
           </h2>
           <button
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t("Close")}
             className="grid min-h-[36px] min-w-[36px] place-items-center rounded-lg text-ct-muted hover:bg-ct-soft hover:text-ct-text"
           >
             <X className="h-4 w-4" />
@@ -365,13 +372,14 @@ export function ConfirmDialog({
   onConfirm: () => Promise<void> | void;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const [busy, setBusy] = useState(false);
   return (
     <Modal open={open} onClose={onClose} title={title}>
       <p className="text-sm text-ct-secondary">{message}</p>
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button
           variant="danger"

@@ -1,6 +1,7 @@
-const CACHE_NAME = "crisistwin-shell-v2";
+const CACHE_NAME = "crisistwin-shell-v3";
 const PRECACHE_URLS = [
   "/offline",
+  "/fonts/jameel-noori-nastaleeq.woff2",
   "/pwa-192x192.png",
   "/pwa-512x512.png",
 ];
@@ -53,6 +54,7 @@ self.addEventListener("fetch", (event) => {
   // Static geojson / contacts / icons: stale-while-revalidate
   if (
     url.pathname.startsWith("/data/") ||
+    url.pathname.startsWith("/fonts/") ||
     url.pathname.endsWith(".png") ||
     url.pathname.endsWith(".svg")
   ) {

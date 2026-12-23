@@ -1,10 +1,12 @@
-import { voiceNoteInfo } from "./voiceReports";
+import { voiceFallbackDepartment, voiceNoteInfo } from "./voiceReports";
+import { isAutoCancelled } from "./screening";
 import { after, NextRequest, NextResponse } from "next/server";
 import { activeAssignedIncidentIdSet } from "../utils/perf";
 import { encryptSecret } from "./cryptoSecrets";
 import { parseModelOverride } from "./intelligence";
 import { evaluateRoutingRules } from "./routingEngine";
 import {
+  assignIncidentToDepartment,
   dispatchDepartmentNotifications,
   integrationToPublic,
   retryNotificationLog,
@@ -76,6 +78,8 @@ function sanitizeIncidentForDepartment(inc: StoredIncident) {
     escalated: Boolean(inc.escalated),
     photo_count: inc.media_blobs.length,
     voice: voiceNoteInfo(inc),
+    doubts: inc.ai_doubts ?? [],
+    auto_cancel: inc.auto_cancel ?? null,
     verified: inc.verification_state === "verified",
     // Only photos this department may open (see GET incidents/{id}/media/{mediaId}).
     media: inc.media_blobs
@@ -712,6 +716,9 @@ export async function handleDepartmentRoutes(params: {
         if (typeof body.direct_voice_dispatch === "boolean") {
           store.agentConfig.direct_voice_dispatch = body.direct_voice_dispatch;
         }
+        if (typeof body.auto_cancel_invalid === "boolean") {
+          store.agentConfig.auto_cancel_invalid = body.auto_cancel_invalid;
+        }
         if (body.voice_department_id === null) store.agentConfig.voice_department_id = null;
         else if (body.voice_department_id !== undefined) {
           const id = Number(body.voice_department_id);
@@ -1026,7 +1033,39 @@ export async function handleDepartmentRoutes(params: {
         departments: u.role === "admin" ? store.departments : dept ? [dept] : [],
         forward_to: store.departments.filter((d) => d.is_active).map((d) => ({ id: d.id, name: d.name })),
         items: list,
+        cancelled: store.incidents
+          .filter((i) => isAutoCancelled(i) && (!filterDeptId || i.auto_cancel!.department_id === filterDeptId))
+          .slice(0, 50)
+          .map(sanitizeIncidentForDepartment),
       });
+    }
+
+    // The automatic check can be wrong: one press brings a cancelled report back as a normal one.
+    if (segs[1] === "cancelled" && segs.length === 4 && segs[3] === "restore" && method === "POST") {
+      const inc = store.incidents.find((i) => i.id === Number(segs[2]));
+      const mine = inc?.auto_cancel && (u.role === "admin" || inc.auto_cancel.department_id === u.department_id);
+      if (!inc || !mine) return err(404, "Cancelled report not found");
+      if (!isAutoCancelled(inc)) return err(409, "This report was already restored.");
+      const deptId = u.role === "department" ? u.department_id : inc.auto_cancel!.department_id;
+      const dept = store.departments.find((d) => d.id === deptId && d.is_active) ?? voiceFallbackDepartment(store);
+      if (!dept) return err(409, "No active department can take this report.");
+      inc.auto_cancel!.restored_at = new Date().toISOString();
+      inc.verification_state = "unverified";
+      inc.admin_note = null;
+      inc.duplicate_of_id = null;
+      const assignment = await assignIncidentToDepartment(store, inc, dept, {
+        actorId: u.id,
+        byRole: "department",
+        ruleId: null,
+        ruleName: null,
+        backupDepartmentId: dept.backup_department_id ?? null,
+        priority: inc.severity,
+        escalationMinutes: null,
+        note: `Restored by ${u.full_name || u.email} after automatic cancellation.`,
+        sendNotification: false,
+      });
+      addAudit(store, u.id, "restore_auto_cancelled", "incident", inc.id, { code: inc.code });
+      return NextResponse.json({ assignment, incident: sanitizeIncidentForDepartment(inc) });
     }
 
     // Hand a report to another department without going through an administrator. The sender stays
