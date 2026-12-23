@@ -15,6 +15,7 @@ import {
   MapPin,
   Megaphone,
   Menu,
+  Mic,
   Moon,
   Radar,
   Shield,
@@ -39,7 +40,7 @@ import { LanguageToggle, useT } from "@/lib/i18n/LanguageContext";
 const CITIZEN_NAV = [
   { href: "/", label: "Home", mobileLabel: "Home", icon: Home },
   { href: "/alerts", label: "Alerts", mobileLabel: "Alerts", icon: ShieldAlert },
-  { href: "/report", label: "Report", mobileLabel: "Report", icon: Megaphone, hot: true },
+  { href: "/voice", label: "Report", mobileLabel: "Report", icon: Mic, hot: true },
   { href: "/live", label: "Live", mobileLabel: "Live", icon: Radar },
   { href: "/profile", label: "Account", mobileLabel: "Account", icon: UserCircle2 },
 ] as const;
@@ -48,6 +49,7 @@ const DRAWER_LINKS = [
   { href: "/", label: "Home", icon: Home },
   { href: "/live", label: "Live 3D Map & Weather", icon: Radar },
   { href: "/alerts", label: "Latest Public Alerts", icon: ShieldAlert },
+  { href: "/voice", label: "Report by voice", icon: Mic, hot: true },
   { href: "/report", label: "Report Emergency", icon: Megaphone, hot: true },
   { href: "/resources", label: "Emergency Help", icon: Hospital },
   { href: "/assistant", label: "AI Emergency Assistant", icon: Bot },

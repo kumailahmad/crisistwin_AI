@@ -84,6 +84,11 @@ function extractText(data: GeminiResponse): string {
   return (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
 }
 
+/** Phones label AAC-in-MP4 recordings "audio/mp4"; Gemini documents the same data as "audio/m4a". */
+function geminiAudioMime(mime: string): string {
+  return mime === "audio/mp4" ? "audio/m4a" : mime;
+}
+
 function toGeminiContent(m: AiMessage) {
   const role = m.role === "assistant" ? "model" : "user";
   if (typeof m.content === "string") return { role, parts: [{ text: m.content }] };
@@ -92,7 +97,7 @@ function toGeminiContent(m: AiMessage) {
     parts: m.content.map((part) =>
       part.type === "text"
         ? { text: part.text }
-        : { inline_data: { mime_type: part.mimeType, data: part.base64 } }
+        : { inline_data: { mime_type: part.type === "audio" ? geminiAudioMime(part.mimeType) : part.mimeType, data: part.base64 } }
     ),
   };
 }

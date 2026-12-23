@@ -96,5 +96,23 @@ export function useAsync<T>(
   return { data, error, loading, reload, setData };
 }
 
+/** Call `fn` every `ms` while the page is visible, and once when the person comes back to it. */
+export function usePolling(fn: () => void, ms: number, enabled = true) {
+  const latest = useRef(fn);
+  latest.current = fn;
+  useEffect(() => {
+    if (!enabled) return;
+    const run = () => {
+      if (document.visibilityState === "visible") latest.current();
+    };
+    const id = setInterval(run, ms);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [ms, enabled]);
+}
+
 export const fmtDate = (s: string) =>
   s ? new Date(s).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";

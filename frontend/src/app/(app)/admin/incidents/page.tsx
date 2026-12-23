@@ -7,7 +7,8 @@ import { useState } from "react";
 import { Archive, CheckCircle2, Clock, ExternalLink, Flag, Inbox, MapPin, ShieldCheck, Trash2, Truck, XCircle } from "lucide-react";
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, StatCard, Textarea, useToast } from "@/components/ui";
 import { EvidencePhoto, mediaVerificationBadge } from "@/components/incidents/Photos";
-import { fmtDate, useAsync } from "@/lib/hooks";
+import { VoiceNotePanel } from "@/components/incidents/VoiceNotePanel";
+import { fmtDate, useAsync, usePolling } from "@/lib/hooks";
 import { adminEvidence, incidents } from "@/lib/services";
 import { INCIDENT_TYPES, SEVERITY, STATUS_LABEL, type Incident, type IncidentStatus } from "@/lib/types";
 import { slicePage } from "@/lib/utils/perf";
@@ -39,6 +40,10 @@ export default function AdminIncidents() {
   const list = useAsync(() => incidents.list(status), [status]);
   const allInc = useAsync(() => incidents.minimal(), [], "incidents-minimal", { enabled: Boolean(sel), ttlMs: 30_000 });
   const stats = useAsync(() => incidents.stats(), []);
+  usePolling(() => {
+    list.reload();
+    stats.reload();
+  }, 10_000);
   const pagedList = slicePage(list.data ?? [], visibleCount);
   const [note, setNote] = useState("");
   const [team, setTeam] = useState("");
@@ -137,9 +142,9 @@ export default function AdminIncidents() {
         ))}
       </div>
 
-      {list.loading ? (
+      {list.loading && !list.data ? (
         <Skeleton className="h-40 w-full" />
-      ) : list.error ? (
+      ) : list.error && !list.data ? (
         <ErrorState message={list.error} onRetry={list.reload} />
       ) : !list.data?.length ? (
         <EmptyState title="Nothing here" text="No reports match this filter." />
@@ -160,6 +165,7 @@ export default function AdminIncidents() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs text-cyan-300">{i.code}</span>
                   <div className="flex flex-wrap gap-1.5">
+                    {i.voice && <Badge tone="cyan">Voice</Badge>}
                     {i.reporter_type === "guest" && <Badge tone="neutral">Guest</Badge>}
                     {!!i.flag_count && (
                       <Badge tone="amber">
@@ -216,7 +222,11 @@ export default function AdminIncidents() {
                 )}
                 {!!sel.flag_count && <Badge tone="amber">{sel.flag_count} citizen flag(s)</Badge>}
               </div>
-            <p className="whitespace-pre-wrap text-ct-text">{sel.description}</p>
+            {sel.voice ? (
+              <VoiceNotePanel key={sel.id} incidentId={sel.id} voice={sel.voice} />
+            ) : (
+              <p className="whitespace-pre-wrap text-ct-text">{sel.description}</p>
+            )}
             <ReviewDecisionPanel
               incident={sel}
               onDone={() => {

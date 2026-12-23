@@ -14,6 +14,7 @@ import {
   Clock,
   Flag,
   MapPin,
+  Mic,
   Phone,
   Save,
   ShieldAlert,
@@ -493,6 +494,19 @@ export default function ReportEmergencyPage() {
         title={t("Report Emergency")}
         subtitle={t("5 easy steps. Takes about 1 minute.")}
       />
+
+      <Link
+        href="/voice"
+        className="flex min-h-[72px] items-center gap-4 rounded-2xl bg-[#b91c25] px-5 text-lg font-extrabold text-white hover:bg-[#991b1b]"
+      >
+        <Mic className="h-9 w-9 shrink-0" aria-hidden />
+        <span>
+          {t("Press and speak")}
+          <span className="ct-urdu block text-sm font-semibold" dir="rtl">
+            اردو · پښتو · بلوچی
+          </span>
+        </span>
+      </Link>
 
       {/* Immediate Danger Banner */}
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#DC454D]/40 bg-[#DC454D]/10 p-3.5 text-sm text-ct-text">

@@ -6,7 +6,7 @@ import {
   ClipboardCheck,
   Hospital,
   LogIn,
-  Megaphone,
+  Mic,
   Phone,
   Radar,
   ShieldAlert,
@@ -31,7 +31,7 @@ type Tile = { title: string; detail: string; href: string; icon: typeof Hospital
 
 /** Big picture buttons: one word + one icon, readable without much reading. */
 const BIG_TILES: Tile[] = [
-  { title: "Report", detail: "Tell us what happened", href: "/report", icon: Megaphone, tone: "from-[#DC454D] to-[#b4232c] text-white" },
+  { title: "Report by voice", detail: "Urdu, Pashto, Balochi", href: "/voice", icon: Mic, tone: "from-[#DC454D] to-[#b4232c] text-white" },
   { title: "Call 1122", detail: "Rescue, free call", href: "tel:1122", icon: Phone, tone: "from-[#16A34A] to-[#0f7a37] text-white", external: true },
   { title: "Alerts", detail: "Official warnings", href: "/alerts", icon: ShieldAlert, tone: "from-[#f59e0b] to-[#c2410c] text-white" },
   { title: "Weather & map", detail: "Your area, live", href: "/live", icon: Radar, tone: "from-[#0891b2] to-[#1e40af] text-white" },

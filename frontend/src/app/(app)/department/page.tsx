@@ -1,14 +1,16 @@
 "use client";
 import { IncidentTypeLabel } from "@/components/incidents/IncidentTypeIcon";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock,
+  Forward,
   ExternalLink,
   HelpCircle,
   Inbox,
   MapPin,
+  Mic,
   RefreshCw,
   Shield,
   Truck,
@@ -33,9 +35,12 @@ import {
   useToast,
 } from "@/components/ui";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { fmtDate, useAsync } from "@/lib/hooks";
+import { EvidencePhoto } from "@/components/incidents/Photos";
+import { VoiceNotePanel } from "@/components/incidents/VoiceNotePanel";
+import { fmtDate, useAsync, usePolling } from "@/lib/hooks";
+import { playAlert } from "@/lib/voice/chime";
 import { departmentPortal, type DepartmentPortalItem } from "@/lib/services";
-import { SEVERITY, type DepartmentResponseRecord, type WorkflowStatus } from "@/lib/types";
+import { SEVERITY, type DepartmentResponseRecord, type Incident, type IncidentMediaMeta, type WorkflowStatus } from "@/lib/types";
 
 const STATUS_BADGE: Record<WorkflowStatus, "amber" | "cyan" | "green" | "red" | "neutral"> = {
   submitted: "neutral",
@@ -59,13 +64,38 @@ export default function DepartmentPortalPage() {
     [adminDeptId]
   );
 
-  const [selected, setSelected] = useState<DepartmentPortalItem | null>(null);
+  usePolling(q.reload, 5_000);
+
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // Read from the live list, so a transcript that arrives while the report is open shows up.
+  const selected = q.data?.items.find((x) => x.assignment.id === selectedId) ?? null;
+  const [forwardTo, setForwardTo] = useState("");
+  const [zoom, setZoom] = useState<string | null>(null);
+
+  // Sound and message for reports that arrive while the page is open.
+  const known = useRef<{ dept: string; ids: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!q.data) return;
+    // A report forwarded back here gets a new time, so it counts as new again.
+    const keys = q.data.items.map((x) => `${x.assignment.id}:${x.assignment.assigned_at}`);
+    const before = known.current;
+    if (before && before.dept === adminDeptId) {
+      const fresh = q.data.items.filter((_, i) => !before.ids.has(keys[i]));
+      if (fresh.length > 0) {
+        playAlert();
+        toast("ok", fresh.length === 1 ? `New report ${fresh[0].assignment.incident_code}` : `${fresh.length} new reports`);
+      }
+    }
+    known.current = { dept: adminDeptId, ids: new Set(keys) };
+  }, [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [personnel, setPersonnel] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
   function openItem(item: DepartmentPortalItem) {
-    setSelected(item);
+    setSelectedId(item.assignment.id);
+    setForwardTo("");
     setPersonnel(item.assignment.assigned_personnel ?? "");
     setNote("");
   }
@@ -85,7 +115,25 @@ export default function DepartmentPortalPage() {
         note: note.trim() || null,
       });
       toast("ok", `Updated ${selected.assignment.incident_code}: ${res.assignment.status.replace(/_/g, " ")}`);
-      setSelected(null);
+      setSelectedId(null);
+      q.reload();
+    } catch (err) {
+      toast("err", (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function forward() {
+    if (!selected || !forwardTo) return;
+    setBusy(true);
+    try {
+      const res = await departmentPortal.forward(selected.assignment.id, {
+        department_id: Number(forwardTo),
+        note: note.trim() || null,
+      });
+      toast("ok", `${selected.assignment.incident_code} sent to ${res.assignment.department_name}`);
+      setSelectedId(null);
       q.reload();
     } catch (err) {
       toast("err", (err as Error).message);
@@ -149,9 +197,11 @@ export default function DepartmentPortalPage() {
         <StatCard label="Resolved Dispatches" value={resolvedCount} icon={<CheckCircle2 className="h-4 w-4" />} accent="#34d399" />
       </div>
 
-      {q.loading ? (
+      {q.error && q.data && <Notice tone="amber">Live updates stopped: {q.error} Trying again.</Notice>}
+
+      {q.loading && !q.data ? (
         <Skeleton className="h-44 w-full" />
-      ) : q.error ? (
+      ) : q.error && !q.data ? (
         <ErrorState message={q.error} onRetry={q.reload} />
       ) : items.length === 0 ? (
         <Card>
@@ -177,6 +227,12 @@ export default function DepartmentPortalPage() {
                     <span className="text-xs text-slate-400">· {a.department_name}</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
+                    {inc?.voice && (
+                      <Badge tone="cyan">
+                        <Mic className="h-3 w-3" aria-hidden /> Voice
+                      </Badge>
+                    )}
+                    {inc && !inc.verified && <Badge tone="amber">Unverified</Badge>}
                     {a.escalated && <Badge tone="red">Escalated L{a.escalation_level}</Badge>}
                     <span
                       className="rounded-md border px-2 py-0.5 text-[11px] font-semibold uppercase"
@@ -218,7 +274,7 @@ export default function DepartmentPortalPage() {
 
       <Modal
         open={!!selected}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelectedId(null)}
         title={selected ? `Dispatch ${selected.assignment.incident_code} · ${selected.assignment.department_name}` : ""}
         wide
       >
@@ -231,11 +287,32 @@ export default function DepartmentPortalPage() {
               <Badge>{selected.assignment.priority.toUpperCase()}</Badge>
               {selected.assignment.district_name && <Badge tone="cyan">{selected.assignment.district_name}</Badge>}
               {selected.assignment.escalated && <Badge tone="red">Escalated</Badge>}
+              {selected.incident && !selected.incident.verified && <Badge tone="amber">Unverified report</Badge>}
             </div>
 
             {selected.incident ? (
               <>
-                <p className="whitespace-pre-wrap text-slate-200">{selected.incident.description}</p>
+                {selected.incident.voice && (
+                  <VoiceNotePanel key={selected.incident.id} incidentId={selected.incident.id} voice={selected.incident.voice} />
+                )}
+                {!selected.incident.voice && (
+                  <p className="whitespace-pre-wrap text-slate-200">{selected.incident.description}</p>
+                )}
+                {selected.incident.media.length > 0 && (
+                  <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                    {selected.incident.media.map((m) => (
+                      <li key={m.id}>
+                        <EvidencePhoto
+                          incident={{ id: selected.incident!.id, code: selected.incident!.code } as Incident}
+                          media={{ id: m.id } as IncidentMediaMeta}
+                          onOpen={setZoom}
+                          showStatusBadge={false}
+                        />
+                        {!m.checked && <p className="mt-1 text-[11px] text-ct-secondary">Photo not checked yet</p>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {selected.incident.ai_image_summary && (
                   <Notice tone="cyan">
                     <b>AI Photo Analysis:</b> {selected.incident.ai_image_summary}
@@ -245,15 +322,21 @@ export default function DepartmentPortalPage() {
                   <div>
                     <dt className="text-slate-500">Coordinates</dt>
                     <dd className="font-mono text-slate-200">
-                      {selected.incident.latitude.toFixed(5)}, {selected.incident.longitude.toFixed(5)}{" "}
-                      <a
-                        className="ml-1 inline-flex items-center gap-0.5 text-cyan-300 hover:underline"
-                        target="_blank"
-                        rel="noreferrer"
-                        href={`https://www.openstreetmap.org/?mlat=${selected.incident.latitude}&mlon=${selected.incident.longitude}#map=16/${selected.incident.latitude}/${selected.incident.longitude}`}
-                      >
-                        Map <ExternalLink className="h-3 w-3" />
-                      </a>
+                      {selected.incident.latitude !== null && selected.incident.longitude !== null ? (
+                        <>
+                          {selected.incident.latitude.toFixed(5)}, {selected.incident.longitude.toFixed(5)}{" "}
+                          <a
+                            className="ml-1 inline-flex items-center gap-0.5 text-cyan-300 hover:underline"
+                            target="_blank"
+                            rel="noreferrer"
+                            href={`https://www.openstreetmap.org/?mlat=${selected.incident.latitude}&mlon=${selected.incident.longitude}#map=16/${selected.incident.latitude}/${selected.incident.longitude}`}
+                          >
+                            Map <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </>
+                      ) : (
+                        "No GPS. Listen for the place or call the reporter."
+                      )}
                     </dd>
                   </div>
                   <div>
@@ -298,6 +381,30 @@ export default function DepartmentPortalPage() {
                 />
               </Field>
             </div>
+
+            {(q.data?.forward_to ?? []).some((d) => d.id !== selected.assignment.department_id) &&
+              selected.assignment.status !== "resolved" &&
+              selected.assignment.status !== "rejected" && (
+                <div className="flex flex-wrap items-end gap-2 rounded-xl border border-line bg-ink-900 p-3">
+                  <div className="min-w-[200px] flex-1">
+                    <Field label="Send to another department">
+                      <Select value={forwardTo} onChange={(e) => setForwardTo(e.target.value)}>
+                        <option value="">Choose a department</option>
+                        {(q.data?.forward_to ?? [])
+                          .filter((d) => d.id !== selected.assignment.department_id)
+                          .map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <Button size="sm" variant="outline" disabled={!forwardTo} loading={busy} onClick={forward}>
+                    <Forward className="h-3.5 w-3.5" /> Forward
+                  </Button>
+                </div>
+              )}
 
             {selected.responses.length > 0 && (
               <div className="rounded-xl border border-line bg-ink-900 p-3">
@@ -347,6 +454,9 @@ export default function DepartmentPortalPage() {
             </div>
           </div>
         )}
+      </Modal>
+      <Modal open={!!zoom} onClose={() => setZoom(null)} title="Photo" wide>
+        {zoom && /* eslint-disable-next-line @next/next/no-img-element */ <img src={zoom} alt="Sent by the reporter" className="max-h-[75vh] w-full rounded-lg object-contain" />}
       </Modal>
     </div>
   );

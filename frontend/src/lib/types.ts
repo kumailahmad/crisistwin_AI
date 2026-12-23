@@ -446,6 +446,45 @@ export interface Incident {
   assigned_department_id?: number | null;
   assigned_department_name?: string | null;
   escalated?: boolean;
+  voice?: VoiceNoteInfo | null;
+}
+
+export type VoiceLanguage = "ur" | "ps" | "bal" | "en";
+
+/**
+ * understood: transcript is usable. unclear: speech was heard but not understood well enough.
+ * no_speech: silence or noise only. unavailable: no AI service handles this language here.
+ */
+export type VoiceStatus = "pending" | "understood" | "unclear" | "no_speech" | "unavailable" | "failed";
+
+export interface VoiceNoteInfo {
+  /** Language the reporter picked. */
+  language: VoiceLanguage;
+  content_type: "audio/webm" | "audio/ogg" | "audio/mp4" | "audio/mpeg" | "audio/wav";
+  size: number;
+  sha256: string;
+  duration_s: number | null;
+  status: VoiceStatus;
+  transcript: string | null;
+  translation_ur: string | null;
+  translation_en: string | null;
+  spoken_language: string | null;
+  confidence: number | null;
+  provider: string | null;
+  model: string | null;
+  analyzed_at: string | null;
+  error: string | null;
+}
+
+/** What the person who sent a voice report sees while it is processed. */
+export interface LiveReportStatus extends TrackedIncident {
+  voice: Pick<VoiceNoteInfo, "status" | "transcript" | "translation_ur" | "language"> | null;
+  workflow_status: WorkflowStatus;
+  department_name: string | null;
+  /** False when the department has no login and no working contact, so nobody there can see it. */
+  department_reached: boolean;
+  /** The department opened the report and answered. */
+  acknowledged: boolean;
 }
 
 export interface TrackedIncident {
@@ -611,7 +650,7 @@ export interface DepartmentResponseRecord {
   department_id: number;
   user_id: number;
   user_name: string;
-  action: "accepted" | "rejected" | "request_info" | "status_update" | "assigned_personnel" | "note" | "resolved";
+  action: "accepted" | "rejected" | "request_info" | "status_update" | "assigned_personnel" | "note" | "resolved" | "forwarded";
   status_after: WorkflowStatus;
   assigned_personnel: string | null;
   note: string | null;
@@ -673,6 +712,10 @@ export interface AgentConfiguration {
   max_notification_retries: number;
   notify_admin_on_unassigned: boolean;
   notify_admin_on_ai_failure: boolean;
+  /** Send voice reports to a department at once, without administrator approval. Default on. */
+  direct_voice_dispatch?: boolean;
+  /** Department for voice reports no rule matches. Null = PDMA / disaster management. */
+  voice_department_id?: number | null;
   updated_at: string;
 }
 

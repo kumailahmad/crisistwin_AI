@@ -80,6 +80,7 @@ function DepartmentManagerInner() {
 
   const needsDepts =
     activeTab === "directory" ||
+    activeTab === "agent" ||
     activeTab === "rules" ||
     activeTab === "integrations" ||
     activeTab === "monitoring" ||
@@ -270,6 +271,7 @@ function DepartmentManagerInner() {
             config={agentQ.data.config}
             groqConfigured={agentQ.data.groq_configured}
             executionLogs={agentQ.data.execution_logs}
+            departments={deptsQ.data ?? []}
             onChanged={reloadAll}
           />
         ))}

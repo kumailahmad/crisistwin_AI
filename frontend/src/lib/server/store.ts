@@ -45,6 +45,7 @@ import type {
   Role,
   RoutingRule,
   Simulation,
+  VoiceNoteInfo,
   WorkflowStatus,
 } from "@/lib/types";
 
@@ -121,7 +122,20 @@ export function computeIncidentEvidenceStatus(
   return "pending_review";
 }
 
+export type StoredVoiceNote = VoiceNoteInfo & { data_b64: string };
+
+/**
+ * Safe to count or show publicly as a confirmed incident. Reports sent to a department
+ * automatically have status "response_assigned" but nobody has checked them yet.
+ */
+export function isPubliclyConfirmed(inc: Pick<Incident, "status" | "verification_state">): boolean {
+  if (inc.status === "verified" || inc.status === "resolved") return true;
+  return inc.status === "response_assigned" && (inc.verification_state === undefined || inc.verification_state === "verified");
+}
+
 export interface StoredIncident extends Incident {
+  /** Recording of a voice report. Base64, so it is saved with the rest of the incident. */
+  voice_note?: StoredVoiceNote | null;
   user_id: number | null;
   reporter_type?: "citizen" | "guest" | "admin";
   guest_secret_hash?: string | null;
@@ -260,6 +274,8 @@ export function defaultAgentConfig(): AgentConfiguration {
     max_notification_retries: 2,
     notify_admin_on_unassigned: true,
     notify_admin_on_ai_failure: true,
+    direct_voice_dispatch: true,
+    voice_department_id: null,
     updated_at: new Date().toISOString(),
   };
 }

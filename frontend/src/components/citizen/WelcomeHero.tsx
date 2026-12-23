@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowRight, LocateFixed, Megaphone, Phone, Radar, ShieldAlert, Sparkles } from "lucide-react";
+import { Activity, ArrowRight, LocateFixed, Megaphone, Mic, Phone, Radar, ShieldAlert, Sparkles } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useAsync } from "@/lib/hooks";
 import { useCitizenLocation } from "@/lib/hooks/useCitizenLocation";
@@ -188,10 +188,24 @@ export function WelcomeHero() {
           </p>
           <div className="mt-5 flex flex-wrap gap-2.5">
             <Link
-              href="/report"
-              className="inline-flex min-h-[52px] items-center gap-2 rounded-xl bg-[#DC454D] px-6 text-base font-bold text-white shadow-lg shadow-red-900/30 transition hover:-translate-y-0.5 hover:bg-[#c53a42]"
+              href="/voice"
+              className="flex min-h-[76px] w-full items-center gap-4 rounded-2xl bg-[#b91c25] px-5 text-xl font-extrabold text-white shadow-lg shadow-red-900/30 transition hover:-translate-y-0.5 hover:bg-[#991b1b] sm:max-w-md"
             >
-              <Megaphone className="h-5 w-5" aria-hidden /> {t("Report an emergency")}
+              <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-white/20">
+                <Mic className="h-8 w-8" aria-hidden />
+              </span>
+              <span>
+                {t("Press and speak")}
+                <span className="ct-urdu block text-sm font-semibold text-white/90" dir="rtl">
+                  اردو · پښتو · بلوچی
+                </span>
+              </span>
+            </Link>
+            <Link
+              href="/report"
+              className="inline-flex min-h-[52px] items-center gap-2 rounded-xl bg-white/10 px-5 text-base font-semibold text-white ring-1 ring-white/20 backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/20"
+            >
+              <Megaphone className="h-5 w-5" aria-hidden /> {t("Report by typing")}
             </Link>
             <Link
               href="/live"

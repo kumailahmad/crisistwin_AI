@@ -32,6 +32,23 @@ anything is dispatched.
 
    Even an auto-assigned report stays unverified until an administrator approves it.
 
+## Voice reports
+
+`/voice` lets people who cannot read or type report by speaking. These reports take a shorter path:
+
+- The recording is the report. It is saved first, then analysed.
+- They do not wait for an administrator. After analysis (or its failure) the report goes to the
+  department chosen by the routing rules, otherwise to the department set in Department Manager >
+  AI Agent, otherwise to the active PDMA / disaster management department.
+- AI failure, an unknown dialect, low confidence, a possible duplicate or a missing location do not
+  hold it back. It is held only if no department exists, or if nobody speaks and there is no photo.
+- It stays **unverified** and is never shown publicly until someone verifies it.
+- If the department has no login and no delivered notification, admins are alerted and the
+  citizen's screen tells them to call 1122. Nobody is told that help has the report when it does not.
+- A department can forward a report to another one. The sender stays on it as backup.
+
+An administrator can turn direct dispatch off in Department Manager > AI Agent.
+
 ## Job states
 
 | State | Meaning |
