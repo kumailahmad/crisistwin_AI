@@ -1,9 +1,12 @@
+import { voiceFallbackDepartment, voiceNoteInfo } from "./voiceReports";
+import { isAutoCancelled } from "./screening";
 import { after, NextRequest, NextResponse } from "next/server";
 import { activeAssignedIncidentIdSet } from "../utils/perf";
 import { encryptSecret } from "./cryptoSecrets";
 import { parseModelOverride } from "./intelligence";
 import { evaluateRoutingRules } from "./routingEngine";
 import {
+  assignIncidentToDepartment,
   dispatchDepartmentNotifications,
   integrationToPublic,
   retryNotificationLog,
@@ -74,6 +77,18 @@ function sanitizeIncidentForDepartment(inc: StoredIncident) {
     ai_recommended_severity: inc.ai_recommended_severity ?? null,
     escalated: Boolean(inc.escalated),
     photo_count: inc.media_blobs.length,
+    voice: voiceNoteInfo(inc),
+    doubts: inc.ai_doubts ?? [],
+    auto_cancel: inc.auto_cancel ?? null,
+    verified: inc.verification_state === "verified",
+    // Only photos this department may open (see GET incidents/{id}/media/{mediaId}).
+    media: inc.media_blobs
+      .filter((m) => {
+        const s = m.verification_status ?? "verified";
+        if (s === "rejected" || s === "admin_rejected") return false;
+        return Boolean(inc.voice_note) || s === "verified" || s === "admin_approved";
+      })
+      .map((m) => ({ id: m.id, checked: m.verification_status === "verified" || m.verification_status === "admin_approved" })),
     created_at: inc.created_at,
     history: inc.history ?? [],
   };
@@ -698,6 +713,18 @@ export async function handleDepartmentRoutes(params: {
         if (typeof body.notify_admin_on_ai_failure === "boolean") {
           store.agentConfig.notify_admin_on_ai_failure = body.notify_admin_on_ai_failure;
         }
+        if (typeof body.direct_voice_dispatch === "boolean") {
+          store.agentConfig.direct_voice_dispatch = body.direct_voice_dispatch;
+        }
+        if (typeof body.auto_cancel_invalid === "boolean") {
+          store.agentConfig.auto_cancel_invalid = body.auto_cancel_invalid;
+        }
+        if (body.voice_department_id === null) store.agentConfig.voice_department_id = null;
+        else if (body.voice_department_id !== undefined) {
+          const id = Number(body.voice_department_id);
+          if (!store.departments.some((d) => d.id === id && d.is_active)) return err(422, "Choose an active department for voice reports.");
+          store.agentConfig.voice_department_id = id;
+        }
         store.agentConfig.updated_at = new Date().toISOString();
         addAudit(store, admin.id, "update", "agent_config", 1, body);
         return NextResponse.json({
@@ -1004,8 +1031,103 @@ export async function handleDepartmentRoutes(params: {
       return NextResponse.json({
         department: dept,
         departments: u.role === "admin" ? store.departments : dept ? [dept] : [],
+        forward_to: store.departments.filter((d) => d.is_active).map((d) => ({ id: d.id, name: d.name })),
         items: list,
+        cancelled: store.incidents
+          .filter((i) => isAutoCancelled(i) && (!filterDeptId || i.auto_cancel!.department_id === filterDeptId))
+          .slice(0, 50)
+          .map(sanitizeIncidentForDepartment),
       });
+    }
+
+    // The automatic check can be wrong: one press brings a cancelled report back as a normal one.
+    if (segs[1] === "cancelled" && segs.length === 4 && segs[3] === "restore" && method === "POST") {
+      const inc = store.incidents.find((i) => i.id === Number(segs[2]));
+      const mine = inc?.auto_cancel && (u.role === "admin" || inc.auto_cancel.department_id === u.department_id);
+      if (!inc || !mine) return err(404, "Cancelled report not found");
+      if (!isAutoCancelled(inc)) return err(409, "This report was already restored.");
+      const deptId = u.role === "department" ? u.department_id : inc.auto_cancel!.department_id;
+      const dept = store.departments.find((d) => d.id === deptId && d.is_active) ?? voiceFallbackDepartment(store);
+      if (!dept) return err(409, "No active department can take this report.");
+      inc.auto_cancel!.restored_at = new Date().toISOString();
+      inc.verification_state = "unverified";
+      inc.admin_note = null;
+      inc.duplicate_of_id = null;
+      const assignment = await assignIncidentToDepartment(store, inc, dept, {
+        actorId: u.id,
+        byRole: "department",
+        ruleId: null,
+        ruleName: null,
+        backupDepartmentId: dept.backup_department_id ?? null,
+        priority: inc.severity,
+        escalationMinutes: null,
+        note: `Restored by ${u.full_name || u.email} after automatic cancellation.`,
+        sendNotification: false,
+      });
+      addAudit(store, u.id, "restore_auto_cancelled", "incident", inc.id, { code: inc.code });
+      return NextResponse.json({ assignment, incident: sanitizeIncidentForDepartment(inc) });
+    }
+
+    // Hand a report to another department without going through an administrator. The sender stays
+    // on it as backup, so it keeps the report in its list and is alerted if nobody responds.
+    if (segs[1] === "assignments" && segs.length === 4 && segs[3] === "forward" && method === "POST") {
+      const assignment = store.incidentAssignments.find((a) => a.id === Number(segs[2]));
+      if (!assignment) return err(404, "Assignment not found");
+      if (u.role === "department" && assignment.department_id !== u.department_id) {
+        return err(403, "You can only forward reports assigned to your department.");
+      }
+      if (assignment.status === "resolved" || assignment.status === "rejected") {
+        return err(409, "This report is already closed.");
+      }
+      const inc = store.incidents.find((i) => i.id === assignment.incident_id);
+      if (!inc) return err(404, "Linked incident not found");
+      const body = (await req.json().catch(() => null)) as { department_id?: number; note?: string | null } | null;
+      const target = store.departments.find((d) => d.id === Number(body?.department_id) && d.is_active);
+      if (!target) return err(422, "Choose an active department.");
+      if (target.id === assignment.department_id) return err(422, "The report is already with this department.");
+
+      const nowIso = new Date().toISOString();
+      const from = { id: assignment.department_id, name: assignment.department_name };
+      const note = body?.note?.trim().slice(0, 600) || null;
+      Object.assign(assignment, {
+        department_id: target.id,
+        department_name: target.name,
+        backup_department_id: from.id,
+        status: "assigned",
+        assigned_personnel: null,
+        notified_at: null,
+        acknowledged_at: null,
+        assigned_at: nowIso,
+        updated_at: nowIso,
+      } satisfies Partial<IncidentAssignment>);
+      inc.status = "response_assigned";
+      inc.workflow_status = "assigned";
+      inc.assigned_team = target.name;
+      inc.assigned_department_id = target.id;
+      inc.assigned_department_name = target.name;
+      const summary = `Forwarded from ${from.name} to ${target.name}.${note ? ` ${note}` : ""}`;
+      inc.history = [
+        ...(inc.history ?? []),
+        { status: inc.status, by_role: `${from.name} (${u.full_name || u.email})`, note: summary, assigned_team: target.name, at: nowIso },
+      ];
+      const rec: DepartmentResponseRecord = {
+        id: store.nextId.departmentResponse++,
+        assignment_id: assignment.id,
+        incident_id: inc.id,
+        department_id: from.id,
+        user_id: u.id,
+        user_name: u.full_name || u.email,
+        action: "forwarded",
+        status_after: "assigned",
+        assigned_personnel: null,
+        note: summary,
+        created_at: nowIso,
+      };
+      store.departmentResponses.unshift(rec);
+      addAudit(store, u.id, "dept_forward", "incident_assignment", assignment.id, { incident_code: inc.code, from: from.id, to: target.id });
+      await dispatchDepartmentNotifications(store, inc, target, assignment, "incident_assigned");
+      invalidateCache("incidents_public");
+      return NextResponse.json({ assignment, incident: sanitizeIncidentForDepartment(inc), response: rec });
     }
 
     if (segs[1] === "assignments" && segs.length === 4 && segs[3] === "respond" && method === "POST") {

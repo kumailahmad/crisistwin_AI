@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 };
 
 export default async function HomePage() {
-  const initialAlerts = await getPublicAlertsCached().catch(() => []);
+  const initialAlerts = await getPublicAlertsCached().catch(() => undefined);
   return (
     <AppShell>
       <CitizenDashboard initialAlerts={initialAlerts} />

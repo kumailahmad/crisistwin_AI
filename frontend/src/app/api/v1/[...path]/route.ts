@@ -11,6 +11,8 @@ import {
   createAccessToken,
   decodeAccessToken,
   evidenceVerifyRateOk,
+  liveStatusRateOk,
+  voiceReportRateOk,
   flagRateOk,
   generateGuestVerificationCode,
   generateOpaqueToken,
@@ -41,6 +43,7 @@ import {
   getContacts,
   getStoreAsync,
   invalidateStoreCache,
+  isPubliclyConfirmed,
   newIncidentCode,
   normalizeTrackCode,
   notifyAdmins,
@@ -52,6 +55,7 @@ import {
   type StoredIncident,
   type StoredMedia,
   type StoredUser,
+  type StoredVoiceNote,
 } from "@/lib/server/store";
 import { handleAiAdminRoutes } from "@/lib/server/aiAdminApi";
 import { handleWorkflowRoutes } from "@/lib/server/workflowApi";
@@ -63,6 +67,10 @@ import { buildBriefingFacts, cachedBriefing, factsKey, generateBriefing } from "
 import { getDistrictWeather } from "@/lib/server/live/weather";
 import { getRecentEarthquakes } from "@/lib/server/live/earthquakes";
 import { DISTRICT_POINTS } from "@/lib/server/liveApi";
+import { AudioValidationError, MAX_VOICE_SECONDS, validateVoiceUpload } from "@/lib/server/audioSecurity";
+import { isAutoCancelled } from "@/lib/server/screening";
+import { addReportInfo, missingReportInfo } from "@/lib/server/reportInfo";
+import { VOICE_LANGUAGES, departmentReached, isDirectVoiceReport, voiceNoteInfo, voicePlaceholderDescription } from "@/lib/server/voiceReports";
 import { getIntelligenceEngine } from "@/lib/server/intelligence";
 import { enqueueIncidentAnalysis } from "@/lib/server/jobs";
 import { formatCoords } from "@/lib/utils/location";
@@ -82,11 +90,12 @@ import type {
   ResourceInput,
   ResourceType,
   SimulationResults,
+  VoiceLanguage,
 } from "@/lib/types";
 
 export const runtime = "nodejs";
-// AI calls can take up to ~35 s with fallback; keep the function alive past the platform default.
-export const maxDuration = 60;
+// Voice (40 s) and photo (30 s) analysis run after the response; leave room for both plus the save.
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 const SIM_ASSUMPTIONS = [
@@ -174,6 +183,7 @@ function scopesForRoute(route: string): SyncScope[] {
   const jobScopes: SyncScope[] = ["jobs", "incidents", "assignments", "notifications", "integrations", "agent", "audit"];
   if (route === "jobs/run" || route.startsWith("admin/ai/jobs")) return jobScopes;
   if (/^admin\/incidents\/\d+\/review$/.test(route)) return jobScopes;
+  if (route === "incidents/add-info") return ["incidents", "jobs", "assignments", "audit"];
   if (/^incidents\/\d+\/location$/.test(route)) return ["incidents", "jobs", "audit"];
   const segs = route.split("/");
   const seg = segs[0] || "";
@@ -199,7 +209,7 @@ function scopesForRoute(route: string): SyncScope[] {
     return ["departments", "routingRules", "assignments", "integrations", "agent", "incidents", "notifications", "audit"];
   }
   if (seg === "department-portal") {
-    return ["assignments", "incidents", "notifications", "audit"];
+    return ["assignments", "incidents", "notifications", "integrations", "audit"];
   }
   if (seg === "admin") return ["users", "agent", "audit"];
   return ["audit"];
@@ -371,6 +381,9 @@ function incidentOut(
       assigned_department_id: i.assigned_department_id ?? null,
       assigned_department_name: i.assigned_department_name ?? null,
       escalated: Boolean(i.escalated),
+      auto_cancel: i.auto_cancel ?? null,
+      ai_doubts: i.ai_doubts ?? [],
+      voice: voiceNoteInfo(i),
       evidence_status: i.evidence_status ?? computeIncidentEvidenceStatus(i.media_blobs),
       history: opts.summary ? [] : i.history ?? [],
       media: opts.summary
@@ -403,6 +416,18 @@ function incidentOut(
   if (opts.similar !== undefined) base.similar_nearby = opts.similar;
   if (opts.guestCode) base.guest_tracking_code = opts.guestCode;
   return base;
+}
+
+/** A department user whose department is assigned to the report, or is its backup. */
+function departmentHandles(store: Store, u: StoredUser, inc: StoredIncident): boolean {
+  if (u.role !== "department" || !u.department_id) return false;
+  return (
+    inc.assigned_department_id === u.department_id ||
+    inc.auto_cancel?.department_id === u.department_id ||
+    store.incidentAssignments.some(
+      (a) => a.incident_id === inc.id && (a.department_id === u.department_id || a.backup_department_id === u.department_id)
+    )
+  );
 }
 
 function validateResourceInput(raw: Partial<ResourceInput>, store: Store): string | null {
@@ -1649,7 +1674,7 @@ async function handleInner(
       compute: () => {
         const districtMap = buildDistrictNameMap(store.districts);
         return store.incidents
-          .filter((i) => i.status === "verified" || i.status === "response_assigned" || i.status === "resolved")
+          .filter(isPubliclyConfirmed)
           .slice(offset, offset + limit)
           .map((i) => incidentOut(store, i, { publicView: true, districtMap }));
       },
@@ -1657,9 +1682,11 @@ async function handleInner(
     return { res, storeDurMs };
   }
 
-  if (route === "incidents/track" && method === "POST") {
+  // "live" is polled by the screen shown right after sending a voice report.
+  if ((route === "incidents/track" || route === "incidents/live") && method === "POST") {
     const ip = clientIp(req);
-    if (!trackRateOk(ip)) {
+    const live = route === "incidents/live";
+    if (!live && !trackRateOk(ip)) {
       return err(429, "Too many tracking attempts. Please wait a few minutes and try again.");
     }
     const body = await readJson<{ code?: string; verification_code?: string }>(req);
@@ -1667,6 +1694,7 @@ async function handleInner(
     const code = normalizeTrackCode(body.code ?? "");
     const pin = (body.verification_code ?? "").trim().toUpperCase().replace(/\s+/g, "");
     if (!code) return err(422, "Tracking number is required");
+    if (live && !liveStatusRateOk(`${ip}|${code}`)) return err(429, "Too many status checks. Please wait a moment.");
     if (trackCodeLocked(code)) {
       return err(429, "Too many wrong PINs for this tracking number. Please try again in an hour.");
     }
@@ -1698,7 +1726,57 @@ async function handleInner(
       history: inc.history ?? [],
       location_status: inc.location_status ?? (inc.latitude === null ? "pending" : inc.location_source ?? "map_pin"),
       tracking: buildTrackingSteps(store, inc),
+      ...(live
+        ? {
+            voice: inc.voice_note
+              ? {
+                  status: inc.voice_note.status,
+                  transcript: inc.voice_note.transcript,
+                  translation_ur: inc.voice_note.translation_ur,
+                  language: inc.voice_note.language,
+                }
+              : null,
+            department_name: inc.assigned_department_name ?? null,
+            department_reached: departmentReached(store, inc),
+            cancelled: isAutoCancelled(inc) ? inc.auto_cancel!.code : null,
+            missing: missingReportInfo(inc),
+            acknowledged: store.incidentAssignments.some((a) => a.incident_id === inc.id && a.acknowledged_at !== null && a.status !== "rejected"),
+          }
+        : {}),
     });
+  }
+
+  // The reporter adds what was missing (place, phone, photo) with the tracking number and PIN.
+  if (route === "incidents/add-info" && method === "POST") {
+    const ip = clientIp(req);
+    const fd = await req.formData().catch(() => null);
+    if (!fd) return err(422, "Nothing to add.");
+    const field = (k: string) => {
+      const v = fd.get(k);
+      return typeof v === "string" && v.trim() ? v.trim() : null;
+    };
+    const code = normalizeTrackCode(field("code") ?? "");
+    const pin = (field("verification_code") ?? "").toUpperCase().replace(/\s+/g, "");
+    if (!code) return err(422, "Tracking number is required");
+    if (!liveStatusRateOk(`${ip}|${code}`)) return err(429, "Too many status checks. Please wait a moment.");
+    if (trackCodeLocked(code)) return err(429, "Too many wrong PINs for this tracking number. Please try again in an hour.");
+    const inc = store.incidents.find((i) => normalizeTrackCode(i.code) === code);
+    const user = getOptionalUser(req, store);
+    const owner = Boolean(user && inc && inc.user_id === user.id);
+    if (!inc || (!owner && !(inc.guest_secret_hash && pin && verifyOpaqueSecret(pin, inc.guest_secret_hash)))) {
+      recordTrackCodeFailure(code);
+      return err(404, "No report matched that tracking number and PIN");
+    }
+    const photo = fd.get("photo");
+    const res = addReportInfo(store, inc, {
+      latitude: field("latitude"),
+      longitude: field("longitude"),
+      phone: field("contact_phone"),
+      photo: photo instanceof File && photo.size > 0 ? Buffer.from(await photo.arrayBuffer()) : null,
+    });
+    if (!res.ok) return err(res.status, res.error);
+    invalidateCache("incidents_public");
+    return noStoreJson({ missing: missingReportInfo(inc) });
   }
 
   if (route === "incidents/stats" && method === "GET") {
@@ -1841,20 +1919,30 @@ async function handleInner(
         const v = fd.get(k);
         return typeof v === "string" ? v : "";
       };
-      const type = str("type");
-      const severity = str("severity") || "medium";
-      const description = str("description").trim();
+      const voiceEntry = fd.get("voice");
+      const voiceFile = voiceEntry instanceof File && voiceEntry.size > 0 ? voiceEntry : null;
+      const voiceLanguage = str("voice_language") as VoiceLanguage;
+      if (voiceFile && !VOICE_LANGUAGES.has(voiceLanguage)) return err(422, "Unknown voice language");
+      // The recording is the report, so a voice reporter does not have to pick or write anything.
+      const type = str("type") || (voiceFile ? "other" : "");
+      const severity = str("severity") || (voiceFile ? "high" : "medium");
+      const description = str("description").trim() || (voiceFile ? voicePlaceholderDescription(voiceLanguage) : "");
       // Location priority: device GPS > map pin / search > citizen text. Without coordinates the
       // report is still accepted and marked LOCATION_PENDING; nothing is guessed for it.
       const latRaw = str("latitude").trim();
       const lonRaw = str("longitude").trim();
-      const noCoordinates = latRaw === "" && lonRaw === "";
+      // A phone near the border or with a bad fix must not block a voice report; keep the
+      // coordinates as a note and let the department ask for the place.
+      const strayGps = Boolean(voiceFile) && latRaw !== "" && lonRaw !== "" && !inBalochistan(Number(latRaw), Number(lonRaw));
+      const noCoordinates = strayGps || (latRaw === "" && lonRaw === "");
       const latitude = noCoordinates ? null : Number(latRaw);
       const longitude = noCoordinates ? null : Number(lonRaw);
       const accuracyRaw = str("accuracy_m");
       const accuracy_m = accuracyRaw ? Number(accuracyRaw) : null;
       const location_source = noCoordinates ? "none" : str("location_source") || "map_pin";
-      const place_text = str("place_text").trim().slice(0, 255) || null;
+      const place_text =
+        str("place_text").trim().slice(0, 255) ||
+        (strayGps ? `Phone GPS outside Balochistan: ${latRaw.slice(0, 12)}, ${lonRaw.slice(0, 12)}` : null);
       const contact_phone = str("contact_phone").trim() || null;
       const peopleRaw = str("people_affected");
       const people_affected = peopleRaw ? Number(peopleRaw) : null;
@@ -1865,7 +1953,7 @@ async function handleInner(
       if (description.length < 10 || description.length > 2000) return err(422, "Describe what is happening in 10–2000 characters");
       if (!["gps", "map_pin", "search", "manual", "none"].includes(location_source)) return err(422, "Unknown location_source");
       if (noCoordinates) {
-        if (!place_text || place_text.length < 3) {
+        if (!voiceFile && (!place_text || place_text.length < 3)) {
           return err(422, "Share your location, drop a pin on the map, or describe the place (village, road or landmark).");
         }
       } else if (
@@ -1887,8 +1975,57 @@ async function handleInner(
         return err(422, `At most ${limits.maxImages} crisis evidence photos are allowed per report.`);
       }
 
-      if (!incidentRateOk(u ? u.id : `guest:${ip}`)) {
+      const rateKey = u ? u.id : `guest:${ip}`;
+      if (!(voiceFile ? voiceReportRateOk(rateKey) : incidentRateOk(rateKey))) {
         return err(429, "Too many reports in the last hour. If this is an emergency, call Police 15.");
+      }
+
+      let voiceNote: StoredVoiceNote | null = null;
+      if (voiceFile) {
+        const audio = Buffer.from(await voiceFile.arrayBuffer());
+        try {
+          const { contentType, sha256 } = validateVoiceUpload(audio);
+          const seconds = Number(str("voice_seconds"));
+          voiceNote = {
+            language: voiceLanguage,
+            content_type: contentType,
+            size: audio.length,
+            sha256,
+            duration_s: Number.isFinite(seconds) && seconds > 0 ? Math.min(MAX_VOICE_SECONDS, Math.round(seconds)) : null,
+            status: "pending",
+            transcript: null,
+            translation_ur: null,
+            translation_en: null,
+            spoken_language: null,
+            confidence: null,
+            provider: null,
+            model: null,
+            analyzed_at: null,
+            error: null,
+            data_b64: audio.toString("base64"),
+          };
+        } catch (e) {
+          if (e instanceof AudioValidationError) return err(422, e.message);
+          throw e;
+        }
+      }
+
+      // On a weak network the answer can get lost after the report was saved, and the phone sends the
+      // same recording again. Return the saved report instead of dispatching it twice.
+      if (voiceNote) {
+        const sha = voiceNote.sha256;
+        const sent = store.incidents.find(
+          (i) =>
+            i.voice_note?.sha256 === sha && i.user_id === (u?.id ?? null) && Date.now() - Date.parse(i.created_at) < 3600_000
+        );
+        if (sent) {
+          const pin = u ? undefined : generateGuestPin(4);
+          if (pin) {
+            sent.guest_secret_hash = hashOpaqueToken(pin);
+            await saveStoreAsync(store, { scopes: ["incidents"] });
+          }
+          return noStoreJson(incidentOut(store, sent, { guestCode: pin }), { status: 200 });
+        }
       }
 
       let submittedTokens: string[] = [];
@@ -1924,6 +2061,8 @@ async function handleInner(
             reason: msg,
             size: rawBuf.length,
           });
+          // A broken photo must not stop someone who can only speak from being heard.
+          if (voiceNote) continue;
           return err(422, msg);
         }
 
@@ -1952,7 +2091,17 @@ async function handleInner(
         let model: string | null;
         let userMessage: string;
 
-        if (verifiedClaims) {
+        if (voiceNote) {
+          // Checked in the background with the recording, so sending takes seconds, not a minute.
+          verStatus = "pending_review";
+          classification = null;
+          confidence = null;
+          matchesCategory = null;
+          aiReason = "";
+          provider = null;
+          model = null;
+          userMessage = "";
+        } else if (verifiedClaims) {
           verStatus = verifiedClaims.status;
           classification = verifiedClaims.classification;
           confidence = verifiedClaims.confidence;
@@ -2074,6 +2223,7 @@ async function handleInner(
         people_affected,
         observed_at,
         status: "pending",
+        voice_note: voiceNote,
         workflow_status: store.agentConfig.enabled ? "submitted" : "awaiting_verification",
         ai_analysis_status: store.agentConfig.enabled ? "pending" : "skipped",
         admin_note: null,
@@ -2122,7 +2272,7 @@ async function handleInner(
         body: `${inc.type.replace(/_/g, " ")}${districtName ? ` in ${districtName}` : ""} · ${inc.description.slice(0, 120)}`,
         link: "/admin/departments?tab=monitoring",
       });
-      if (evidenceStatus === "requires_review" || evidenceStatus === "pending_review") {
+      if (!voiceNote && (evidenceStatus === "requires_review" || evidenceStatus === "pending_review")) {
         notifyAdmins(store, {
           kind: "incident",
           title: `Evidence review needed for ${inc.code}`,
@@ -2133,7 +2283,7 @@ async function handleInner(
       // Durable synchronous save before returning Reference ID; reject if DB write fails so ID is never phantom
       // The analysis job is saved in the same write as the report, so it cannot be lost even if
       // this instance stops right after responding.
-      const queued = store.agentConfig.enabled ? enqueueIncidentAnalysis(store, inc, { reason: "Report submitted" }).job : null;
+      const queued = store.agentConfig.enabled || isDirectVoiceReport(store, inc) ? enqueueIncidentAnalysis(store, inc, { reason: "Report submitted" }).job : null;
       const dbStatus = await saveStoreAsync(store, { scopes: ["incidents", "jobs", "notifications", "audit"] });
       if (isDatabaseConfigured() && !dbStatus.connected) {
         store.incidents.shift();
@@ -2171,7 +2321,7 @@ async function handleInner(
     if (u instanceof NextResponse) return u;
     if (!flagRateOk(u.id)) return err(429, "Too many community flags submitted recently");
     const inc = store.incidents.find((i) => i.id === Number(segs[1]));
-    if (!inc || !["verified", "response_assigned", "resolved"].includes(inc.status)) {
+    if (!inc || !isPubliclyConfirmed(inc)) {
       return err(404, "Public incident not found");
     }
     if (inc.flagged_by.includes(u.id)) {
@@ -2188,6 +2338,24 @@ async function handleInner(
     return NextResponse.json({ id: inc.id, flag_count: inc.flag_count });
   }
 
+  if (segs[0] === "incidents" && segs.length === 3 && segs[2] === "voice" && method === "GET") {
+    const u = getUser(req, store);
+    if (u instanceof NextResponse) return u;
+    const inc = store.incidents.find((i) => i.id === Number(segs[1]));
+    const allowed =
+      inc &&
+      (u.role === "admin" || (inc.user_id !== null && inc.user_id === u.id) || departmentHandles(store, u, inc));
+    if (!inc?.voice_note || !allowed) return err(404, "Recording not found");
+    return new NextResponse(new Uint8Array(Buffer.from(inc.voice_note.data_b64, "base64")), {
+      status: 200,
+      headers: {
+        "Content-Type": inc.voice_note.content_type,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
   if (segs[0] === "incidents" && segs.length === 4 && segs[2] === "media" && method === "GET") {
     const u = getUser(req, store);
     if (u instanceof NextResponse) return u;
@@ -2195,11 +2363,7 @@ async function handleInner(
     if (!inc) return err(404, "Report not found");
     const isAdmin = u.role === "admin";
     const isReporter = inc.user_id !== null && inc.user_id === u.id;
-    const isAssignedDept =
-      u.role === "department" &&
-      Boolean(u.department_id) &&
-      (inc.assigned_department_id === u.department_id ||
-        store.incidentAssignments.some((a) => a.incident_id === inc.id && a.department_id === u.department_id));
+    const isAssignedDept = departmentHandles(store, u, inc);
 
     if (!isAdmin && !isReporter && !isAssignedDept) {
       return err(404, "Report not found");
@@ -2213,7 +2377,8 @@ async function handleInner(
       if (status === "rejected" || status === "admin_rejected") {
         return err(403, "Rejected evidence images are restricted to administrators.");
       }
-      if (isAssignedDept && status !== "verified" && status !== "admin_approved") {
+      // Voice reports have no administrator step, so the department sees their photos unchecked.
+      if (isAssignedDept && !inc.voice_note && status !== "verified" && status !== "admin_approved") {
         return err(403, "Unverified evidence images are awaiting administrator verification.");
       }
     }
@@ -2425,7 +2590,7 @@ async function handleInner(
         safety_instructions: a.safety_instructions.slice(0, 240),
         source: a.source,
       })),
-      verified_incidents_count: store.incidents.filter((i) => ["verified", "response_assigned", "resolved"].includes(i.status)).length,
+      verified_incidents_count: store.incidents.filter(isPubliclyConfirmed).length,
     };
 
     if (lat !== null && lon !== null) {
@@ -2651,7 +2816,7 @@ async function handleInner(
       simulations: store.simulations.length,
       emergency_resources: store.resources.length,
       verified_resources: store.resources.filter((r) => r.verified).length,
-      verified_incidents: store.incidents.filter((i) => ["verified", "response_assigned", "resolved"].includes(i.status)).length,
+      verified_incidents: store.incidents.filter(isPubliclyConfirmed).length,
       active_alerts: store.alerts.filter((a) => isAlertActive(a)).length,
       data_note: "Counts reflect records stored in this backend session only.",
     });
@@ -2664,7 +2829,7 @@ async function handleInner(
       u.role === "admin"
         ? store.incidents
         : store.incidents.filter(
-            (i) => i.user_id === u.id || ["verified", "response_assigned", "resolved"].includes(i.status)
+            (i) => i.user_id === u.id || isPubliclyConfirmed(i)
           );
     const visibleAssessments =
       u.role === "admin" ? store.assessments : store.assessments.filter((a) => a.user_id === u.id);
@@ -3027,7 +3192,7 @@ async function handleInner(
       simulations_failed: store.simulations.filter((s) => s.status === "failed").length,
       incidents_total: store.incidents.length,
       incidents_pending: store.incidents.filter((i) => i.status === "pending" || i.status === "under_review").length,
-      incidents_verified: store.incidents.filter((i) => ["verified", "response_assigned", "resolved"].includes(i.status)).length,
+      incidents_verified: store.incidents.filter(isPubliclyConfirmed).length,
       alerts_active: store.alerts.filter((a) => isAlertActive(a)).length,
       ai_requests_total: store.aiLogs.length,
       ai_errors_total: store.aiLogs.filter((l) => l.status === "error").length,
@@ -3229,6 +3394,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         route === "incidents" ||
         route === "assistant/chat" ||
         route === "incidents/track" ||
+        route === "incidents/live" ||
         route === "department-manager/rules/test")) ||
     res.headers.get("content-type")?.includes("text/event-stream");
   if (!skipPostSave && m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && res.status < 400) {

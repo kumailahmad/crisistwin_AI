@@ -186,7 +186,7 @@ export function MyPlaceCard({
             <option value="">{t("District…")}</option>
             {STATIC_DISTRICTS.map((d) => (
               <option key={d.id} value={d.id} className="text-slate-900">
-                {d.name}
+                {t(d.name)}
               </option>
             ))}
           </select>
@@ -238,7 +238,7 @@ export function ChoosePlaceCard({
           <option value="">{t("Choose district…")}</option>
           {STATIC_DISTRICTS.map((d) => (
             <option key={d.id} value={d.id} className="text-slate-900">
-              {d.name}
+              {t(d.name)}
             </option>
           ))}
         </select>

@@ -4,7 +4,7 @@ import { getRecentEarthquakes } from "./live/earthquakes";
 import { getDistrictWeather, getPointWeather, roundForPrivacy, type DistrictPoint } from "./live/weather";
 import { inBalochistan, pointInGeometry } from "./geo";
 import { noStoreJson } from "./responseCache";
-import type { Store } from "./store";
+import { isPubliclyConfirmed, type Store } from "./store";
 
 export const DISTRICT_POINTS: DistrictPoint[] = STATIC_DISTRICTS.map((d) => ({
   name: d.name,
@@ -101,7 +101,7 @@ export async function handleLiveRoutes(params: {
     const activeAlerts = store.alerts.filter(
       (a) => a.status === "published" && (!a.expires_at || Date.parse(a.expires_at) > now)
     );
-    const verified = store.incidents.filter((i) => ["verified", "response_assigned", "resolved"].includes(i.status));
+    const verified = store.incidents.filter(isPubliclyConfirmed);
     const day = 86_400_000;
     return liveJson(
       {

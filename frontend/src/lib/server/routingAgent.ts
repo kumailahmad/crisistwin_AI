@@ -6,6 +6,8 @@ import {
   analyzeReportText,
   assessLocation,
   fuseEvidence,
+  relevanceToEvidenceClassification,
+  toIncidentType,
   type FusedAssessment,
   type ImageAnalysis,
   type LocationAssessment,
@@ -14,6 +16,7 @@ import {
 import { pointInGeometry } from "./geo";
 import { getIntelligenceEngine, parseModelOverride, type EngineOverrides, type IntelligenceEngine } from "./intelligence";
 import { invalidateCache } from "./responseCache";
+import { autoCancelReport, screenReport } from "./screening";
 import { evaluateRoutingRules, findEscalationCandidates } from "./routingEngine";
 import {
   addAudit,
@@ -26,6 +29,15 @@ import {
 } from "./store";
 import { redactDbError, validateHttpsExternalUrl } from "./supabaseDb";
 import type { SyncScope } from "./supabaseDb";
+import {
+  analyzeIncidentVoice,
+  departmentReached,
+  isDirectVoiceReport,
+  voiceDispatchBlockers,
+  voiceFallbackDepartment,
+  voiceNeedsAnalysis,
+  withVoiceFallback,
+} from "./voiceReports";
 import type {
   AgentExecutionLog,
   Department,
@@ -56,6 +68,8 @@ function appBaseUrl(): string {
   return "";
 }
 
+/** Photos of a voice report get this long before the report is sent on without their analysis. */
+const VOICE_IMAGE_BUDGET_MS = 30_000;
 const MAX_VISION_BYTES = 1_500_000;
 const MAX_IMAGES_PER_INCIDENT = 2;
 const VISION_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -78,7 +92,15 @@ export interface IncidentEvidenceAnalysis {
 export async function analyzeIncidentEvidence(
   store: Store,
   inc: StoredIncident,
-  opts: { analyzeImages: boolean; confidenceThreshold: number; visionModel?: string; textModel?: string },
+  opts: {
+    analyzeImages: boolean;
+    confidenceThreshold: number;
+    visionModel?: string;
+    textModel?: string;
+    /** Result already obtained from a voice recording. Null = not understood, so do not analyse the placeholder text. */
+    textAnalysis?: TextAnalysis | null;
+    imageSignal?: AbortSignal;
+  },
   engine: IntelligenceEngine = getIntelligenceEngine()
 ): Promise<IncidentEvidenceAnalysis> {
   const errors: string[] = [];
@@ -105,25 +127,34 @@ export async function analyzeIncidentEvidence(
       .slice(0, MAX_IMAGES_PER_INCIDENT);
     for (const blob of blobs) {
       try {
-        images.push(
-          await analyzeImage(
-            {
-              base64: blob.data.toString("base64"),
-              mimeType: blob.content_type as "image/jpeg" | "image/png" | "image/webp",
-              reportedType: inc.type,
-              reporterDescription: inc.description,
-            },
-            { engine, overrides }
-          )
+        const image = await analyzeImage(
+          {
+            base64: blob.data.toString("base64"),
+            mimeType: blob.content_type as "image/jpeg" | "image/png" | "image/webp",
+            reportedType: inc.type,
+            reporterDescription: inc.description,
+          },
+          { engine, overrides, signal: opts.imageSignal }
         );
+        images.push(image);
+        // Voice reports skip the photo check at upload so nothing delays them; record it here.
+        if (inc.voice_note && blob.verification_status === "pending_review") {
+          blob.verification_status = image.is_crisis_related ? "verified" : "requires_admin_review";
+          blob.ai_classification = relevanceToEvidenceClassification(image.relevance);
+          blob.ai_confidence = image.confidence;
+          blob.ai_matches_category = image.matches_reported_category;
+          blob.ai_reason = image.description;
+          blob.ai_provider = image.provider;
+          blob.ai_model = image.model;
+        }
       } catch (err) {
         errors.push(`image ${blob.id}: ${redactDbError(err)}`);
       }
     }
   }
 
-  let textAnalysis: TextAnalysis | null = null;
-  if (inc.description.trim().length >= 3) {
+  let textAnalysis: TextAnalysis | null = opts.textAnalysis ?? null;
+  if (opts.textAnalysis === undefined && inc.description.trim().length >= 3) {
     try {
       textAnalysis = await analyzeReportText({ description: inc.description, reportedType: inc.type }, { engine, overrides });
     } catch (err) {
@@ -193,6 +224,8 @@ export interface DepartmentDispatchPayload {
   dashboard_link: string;
   description: string;
   ai_image_summary: string | null;
+  /** Set for voice reports. The recording itself is played in the portal after signing in. */
+  voice: { language: string; transcript: string | null; translation_en: string | null; status: string } | null;
   submitted_at: string;
   department_name: string;
 }
@@ -220,6 +253,14 @@ export function buildPrivacySafeDispatchPayload(
     dashboard_link: origin ? `${origin}${deptPath}` : deptPath,
     description: inc.description,
     ai_image_summary: inc.ai_image_summary ?? null,
+    voice: inc.voice_note
+      ? {
+          language: inc.voice_note.language,
+          transcript: inc.voice_note.transcript,
+          translation_en: inc.voice_note.translation_en,
+          status: inc.voice_note.status,
+        }
+      : null,
     submitted_at: inc.created_at,
     department_name: dept.name,
   };
@@ -296,6 +337,7 @@ async function deliverViaIntegration(
             `Map: ${payload.map_link}`,
             `Description: ${payload.description}`,
             payload.ai_image_summary ? `AI Image Analysis: ${payload.ai_image_summary}` : "",
+            payload.voice ? `Voice recording (${payload.voice.language}): listen in the portal` : "",
             `Submitted: ${payload.submitted_at}`,
             `Portal: ${payload.dashboard_link}`,
           ]
@@ -437,6 +479,7 @@ export async function testNotificationIntegration(
     dashboard_link: appBaseUrl() ? `${appBaseUrl()}/department` : "/department",
     description: "Verification test delivery from CrisisTwin AI Notification Integration Manager.",
     ai_image_summary: null,
+    voice: null,
     submitted_at: new Date().toISOString(),
     department_name: integration.name,
   };
@@ -756,7 +799,7 @@ export async function assignIncidentToDepartment(
   dept: Department,
   opts: {
     actorId: number | null;
-    byRole: "agent" | "admin";
+    byRole: "agent" | "admin" | "department";
     ruleId: number | null;
     ruleName: string | null;
     backupDepartmentId: number | null;
@@ -832,24 +875,26 @@ export async function runIncidentIntelligencePipeline(
   };
   const inc = store.incidents.find((i) => i.id === incidentId);
   if (!inc) return { status: "skipped", reason: "Report no longer exists." };
+  const cfg = store.agentConfig;
 
   const nowMs = Date.now();
   if (!opts.forceReprocess && !opts.ignoreLock && inc.processing_lock_at && nowMs - inc.processing_lock_at < 30_000) {
     return { status: "busy" };
   }
   if (!opts.forceReprocess && store.incidentAssignments.some((a) => a.incident_id === inc.id && a.status !== "rejected")) {
+    if (cfg.enabled && voiceNeedsAnalysis(inc)) return finishVoiceTranscript(store, inc, opts, save);
     return { status: "skipped", reason: "Report is already assigned to a department." };
   }
   if (inc.status === "rejected") return { status: "skipped", reason: "Report was rejected by an administrator." };
 
   inc.processing_lock_at = nowMs;
   const startMs = Date.now();
-  const cfg = store.agentConfig;
   const idempotencyKey = `inc:${inc.id}:${opts.forceReprocess ? nowMs : "initial"}`;
   resolveDistrictFromCoordinates(store, inc);
   if (!inc.verification_state) inc.verification_state = "unverified";
 
-  if (!cfg.enabled) {
+  const direct = isDirectVoiceReport(store, inc);
+  if (!cfg.enabled && !direct) {
     inc.ai_analysis_status = "skipped";
     inc.workflow_status = "awaiting_verification";
     inc.routing_recommendation = computeRoutingRecommendation(store, inc);
@@ -883,7 +928,13 @@ export async function runIncidentIntelligencePipeline(
   let failure: { error: string; retryable: boolean; unavailable: boolean } | null = null;
   let imageSummary = "";
 
-  if (!engine.isAvailable("text", overridesFromAiConfig(store.aiConfig))) {
+  const aiOverrides = overridesFromAiConfig(store.aiConfig) ?? {};
+  const voice = inc.voice_note && cfg.enabled ? await analyzeIncidentVoice(inc, engine, aiOverrides) : null;
+
+  if (!cfg.enabled) {
+    // Switching AI off must not stop voice reports: the department listens to the recording.
+    failure = { error: "AI processing is switched off.", retryable: false, unavailable: true };
+  } else if (!engine.isAvailable("text", aiOverrides)) {
     failure = { error: "No AI provider is configured. The report is waiting for human review.", retryable: false, unavailable: true };
   } else {
     const analysis = await analyzeIncidentEvidence(
@@ -894,9 +945,11 @@ export async function runIncidentIntelligencePipeline(
         confidenceThreshold: cfg.confidence_threshold,
         visionModel: cfg.vision_model,
         textModel: cfg.classification_model,
+        ...(voice ? { textAnalysis: voice.text, imageSignal: AbortSignal.timeout(VOICE_IMAGE_BUDGET_MS) } : {}),
       },
       engine
     );
+    if (voice?.error) analysis.errors.push(`voice: ${voice.error}`);
     const { fused } = analysis;
     usedProvider = analysis.providers.join(",") || null;
     usedModel = analysis.models.join(",") || null;
@@ -917,10 +970,14 @@ export async function runIncidentIntelligencePipeline(
       inc.ai_confidence = fused.ai_confidence;
       inc.ai_reasoning = [analysis.text?.summary, ...fused.conflicts].filter(Boolean).join(" ").slice(0, 600) || null;
       inc.verification_state = inc.verification_state === "unverified" ? "ai_analyzed" : inc.verification_state;
+      if (voice) adoptAiClassification(inc, fused);
     } else {
       failure = {
-        error: analysis.errors.join("; ").slice(0, 500) || "AI providers returned no usable analysis.",
-        retryable: true,
+        error:
+          analysis.errors.join("; ").slice(0, 500) ||
+          (voice ? "The recording could not be understood automatically." : "AI providers returned no usable analysis."),
+        // Hearing the same unclear recording again would give the same answer.
+        retryable: voice ? voice.retryable : true,
         unavailable: false,
       };
     }
@@ -933,8 +990,11 @@ export async function runIncidentIntelligencePipeline(
     inc.ai_confidence = null;
   }
   inc.routing_recommendation = computeRoutingRecommendation(store, inc);
+  if (direct) inc.routing_recommendation = withVoiceFallback(store, inc.routing_recommendation);
   const rec = inc.routing_recommendation;
-  const blockers = autoRouteBlockers(store, inc);
+  const blockers = direct ? voiceDispatchBlockers(inc) : autoRouteBlockers(store, inc);
+  const screening = screenReport(store, inc, inc.ai_assessment?.text ?? null);
+  inc.ai_doubts = screening.doubts;
 
   const baseLog = {
     idempotency_key: idempotencyKey,
@@ -947,6 +1007,22 @@ export async function runIncidentIntelligencePipeline(
     matched_rule_id: rec.rule_id,
     matched_rule_name: rec.rule_name,
   };
+
+  // A restored report keeps its auto_cancel record, so it is never cancelled a second time.
+  if (screening.cancel && cfg.auto_cancel_invalid !== false && !inc.auto_cancel) {
+    autoCancelReport(store, inc, screening.cancel, rec.department_id ?? voiceFallbackDepartment(store)?.id ?? null);
+    pushExecutionLog(store, inc, {
+      ...baseLog,
+      status: "completed",
+      assigned_department_id: null,
+      assigned_department_name: null,
+      duration_ms: Date.now() - startMs,
+      error_message: inc.admin_note ?? null,
+    });
+    inc.processing_lock_at = null;
+    await save(["incidents", "agent", "audit"]);
+    return { status: "completed", workflow: "rejected", note: inc.admin_note ?? "Cancelled automatically." };
+  }
 
   if (blockers.length > 0) {
     inc.workflow_status = rec.department_id ? "awaiting_verification" : "unassigned";
@@ -988,7 +1064,7 @@ export async function runIncidentIntelligencePipeline(
     };
   }
 
-  // All checks passed and the administrator allowed auto-assignment.
+  // All checks passed and auto-assignment is allowed (always the case for direct voice reports).
   const dept = store.departments.find((d) => d.id === rec.department_id && d.is_active)!;
   const rule = store.routingRules.find((r) => r.id === rec.rule_id) ?? null;
   await assignIncidentToDepartment(store, inc, dept, {
@@ -1002,17 +1078,67 @@ export async function runIncidentIntelligencePipeline(
     note: `Auto-assigned to ${dept.name} via rule "${rec.rule_name}" (${rec.reasons.join(", ") || "rule match"}). Not yet verified by a person.`,
     sendNotification: rule?.send_notification ?? true,
   });
+  if (direct && !departmentReached(store, inc)) {
+    notifyAdmins(store, {
+      kind: "incident",
+      title: `${inc.code}: nobody at ${dept.name} can see this voice report`,
+      body: `${dept.name} has no portal login and no message was delivered. Create a department login or add a contact.`,
+      link: "/admin/departments",
+    });
+  }
   pushExecutionLog(store, inc, {
     ...baseLog,
-    status: "completed",
+    status: failure ? "failed" : "completed",
     assigned_department_id: dept.id,
     assigned_department_name: dept.name,
     duration_ms: Date.now() - startMs,
-    error_message: null,
+    error_message: failure ? failure.error : null,
   });
   inc.processing_lock_at = null;
   await save(["incidents", "assignments", "notifications", "integrations", "agent", "audit"]);
+  // The report is with the department; a retry only adds the missing transcript.
+  if (failure?.retryable) return { status: "ai_failed", error: failure.error, retryable: true };
   return { status: "completed", workflow: "assigned", note: `Auto-assigned to ${dept.name}.` };
+}
+
+/**
+ * A voice reporter picks no category, so take the one AI heard. A type the reporter tapped
+ * stays as it is.
+ */
+function adoptAiClassification(inc: StoredIncident, fused: FusedAssessment): void {
+  if (inc.type === "other" && fused.type_source === "ai") inc.type = fused.suggested_type;
+  if (fused.severity_source === "ai") inc.severity = fused.suggested_severity;
+}
+
+/** Later attempt for a voice report that was already sent on without a transcript. */
+async function finishVoiceTranscript(
+  store: Store,
+  inc: StoredIncident,
+  opts: PipelineOptions,
+  save: (scopes: SyncScope[]) => Promise<void>
+): Promise<PipelineOutcome> {
+  const engine = opts.engine ?? getIntelligenceEngine();
+  const res = await analyzeIncidentVoice(inc, engine, overridesFromAiConfig(store.aiConfig) ?? {});
+  if (res.error) {
+    await save(["incidents"]);
+    return { status: "ai_failed", error: res.error, retryable: res.retryable };
+  }
+  const text = res.text;
+  inc.ai_doubts = screenReport(store, inc, text).doubts;
+  if (text && text.incident_category && text.confidence >= store.agentConfig.confidence_threshold) {
+    if (inc.type === "other") inc.type = toIncidentType(text.incident_category);
+    inc.ai_analysis_status = "completed";
+    inc.ai_recommended_category = toIncidentType(text.incident_category);
+    inc.ai_confidence = text.confidence;
+    inc.ai_reasoning = text.summary || null;
+    for (const a of store.incidentAssignments) if (a.incident_id === inc.id) a.incident_type = inc.type;
+  }
+  inc.history = [
+    ...(inc.history ?? []),
+    { status: inc.status, by_role: "agent", note: "Automatic transcript of the recording added.", assigned_team: inc.assigned_team ?? null, at: new Date().toISOString() },
+  ];
+  await save(["incidents", "assignments"]);
+  return { status: "completed", workflow: inc.workflow_status ?? "assigned", note: "Transcript added after dispatch." };
 }
 
 /**

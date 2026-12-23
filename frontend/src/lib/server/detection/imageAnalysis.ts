@@ -172,7 +172,7 @@ export function relevanceToEvidenceClassification(relevance: ImageRelevance): Ev
  */
 export async function analyzeImage(
   input: ImageAnalysisInput,
-  opts: { engine?: IntelligenceEngine; overrides?: EngineOverrides } = {}
+  opts: { engine?: IntelligenceEngine; overrides?: EngineOverrides; signal?: AbortSignal } = {}
 ): Promise<ImageAnalysis> {
   const engine = opts.engine ?? getIntelligenceEngine();
   const result = await engine.generateJson(
@@ -192,7 +192,7 @@ export async function analyzeImage(
       ],
     },
     ImageModelOutputSchema,
-    { overrides: opts.overrides }
+    { overrides: opts.overrides, signal: opts.signal }
   );
   return postProcessImageOutput(result.data, input.reportedType, {
     provider: result.provider,

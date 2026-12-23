@@ -16,12 +16,13 @@ function detail(body: unknown, fallback: string): string {
   return fallback;
 }
 
-export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}): Promise<T> {
   const token = getToken();
+  const timeoutMs = init.timeoutMs ?? 20_000;
   const method = (init.method ?? "GET").toUpperCase();
   const attempt = async (): Promise<Response> => {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 20000);
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       return await fetch(`${API_URL}${path}`, {
         ...init,
@@ -56,7 +57,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
       deviceOffline
         ? "You are offline. Check your internet connection, then retry."
         : timedOut
-          ? "The server took too long to answer (over 20 seconds). It may be waiting on the database. Please retry shortly."
+          ? `The server took too long to answer (over ${Math.round(timeoutMs / 1000)} seconds). It may be waiting on the database. Please retry shortly.`
           : "Cannot reach the CrisisTwin server right now. Please retry shortly."
     );
   }

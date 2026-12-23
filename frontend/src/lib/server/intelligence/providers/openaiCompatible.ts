@@ -188,10 +188,10 @@ function toChatMessage(m: AiMessage): Record<string, unknown> {
   if (typeof m.content === "string") return { role: m.role, content: m.content };
   return {
     role: m.role,
-    content: m.content.map((part) =>
-      part.type === "text"
-        ? { type: "text", text: part.text }
-        : { type: "image_url", image_url: { url: `data:${part.mimeType};base64,${part.base64}` } }
-    ),
+    content: m.content.map((part) => {
+      if (part.type === "text") return { type: "text", text: part.text };
+      if (part.type === "audio") throw new ProviderHttpError("This provider does not accept recordings", null, false);
+      return { type: "image_url", image_url: { url: `data:${part.mimeType};base64,${part.base64}` } };
+    }),
   };
 }

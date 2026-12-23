@@ -1,20 +1,22 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Bot, CheckCircle2, Save } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Field, Input, Notice, useToast } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Field, Input, Notice, Select, useToast } from "@/components/ui";
 import { fmtDate } from "@/lib/hooks";
 import { departmentManager } from "@/lib/services";
-import type { AgentConfiguration, AgentExecutionLog } from "@/lib/types";
+import type { AgentConfiguration, AgentExecutionLog, Department } from "@/lib/types";
 
 export function AgentSettingsTab({
   config,
   groqConfigured,
   executionLogs,
+  departments,
   onChanged,
 }: {
   config: AgentConfiguration;
   groqConfigured: boolean;
   executionLogs: AgentExecutionLog[];
+  departments: Department[];
   onChanged: () => void;
 }) {
   const toast = useToast();
@@ -111,6 +113,52 @@ export function AgentSettingsTab({
                 <span className="text-slate-400">Hold AI-classified incidents in the review queue for admin sign-off before department dispatch.</span>
               </span>
             </label>
+          </div>
+
+          <div className="grid gap-3 rounded-xl border border-line bg-ink-900 p-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={form.direct_voice_dispatch !== false}
+                onChange={(e) => setForm((s) => ({ ...s, direct_voice_dispatch: e.target.checked }))}
+                className="mt-0.5 accent-[#21C7D9]"
+              />
+              <span>
+                <b className="block text-sm text-white">Send Voice Reports Straight to the Department</b>
+                <span className="text-slate-400">
+                  Voice reports skip the admin review queue and reach the department with the recording. They stay marked unverified and are not shown to the public.
+                </span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={form.auto_cancel_invalid !== false}
+                onChange={(e) => setForm((s) => ({ ...s, auto_cancel_invalid: e.target.checked }))}
+                className="mt-0.5 accent-[#21C7D9]"
+              />
+              <span>
+                <b className="block text-sm text-white">Cancel Empty and Repeated Reports Automatically</b>
+                <span className="text-slate-400">
+                  Only empty recordings and exact repeats are cancelled. Doubtful reports still reach the department as unverified, and it can restore a cancelled one.
+                </span>
+              </span>
+            </label>
+            <Field label="Department for voice reports without a matching rule">
+              <Select
+                value={form.voice_department_id ?? ""}
+                onChange={(e) => setForm((s) => ({ ...s, voice_department_id: e.target.value ? Number(e.target.value) : null }))}
+              >
+                <option value="">Automatic (PDMA)</option>
+                {departments
+                  .filter((d) => d.is_active)
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

@@ -1,10 +1,13 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { UR } from "./ur";
 
 export type Lang = "en" | "ur";
 const KEY = "ct_lang";
+/** The app opens in Urdu. People who switch to English keep that choice on their device. */
+export const DEFAULT_LANG: Lang = "ur";
 
 type Ctx = {
   lang: Lang;
@@ -27,7 +30,10 @@ const LanguageCtx = createContext<Ctx>({
 });
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Lang>("en");
+  const [chosen, setLangState] = useState<Lang>(DEFAULT_LANG);
+  // The platform admin area is written in English only, so it keeps the left-to-right layout.
+  const adminArea = /^\/(admin|staff-access)(\/|$)/.test(usePathname() ?? "");
+  const lang: Lang = adminArea ? "en" : chosen;
 
   useEffect(() => {
     try {

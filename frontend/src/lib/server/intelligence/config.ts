@@ -7,15 +7,21 @@ import { PROVIDER_IDS, type ModelCapability, type ModelTarget, type ProviderId }
  * configured as a *vision* model; a text model is never assumed to accept images.
  *
  * Defaults were checked against the providers' published model and deprecation pages on
- * 2026-12-12 (console.groq.com/docs/deprecations, ai.google.dev/gemini-api/docs/deprecations).
+ * 2026-12-12 (console.groq.com/docs/deprecations, ai.google.dev/gemini-api/docs/deprecations);
+ * the audio defaults on 2026-12-23 (ai.google.dev/gemini-api/docs/audio, console.groq.com/docs/speech-to-text).
+ *
+ * "audio" means a chat model that accepts a recording. Groq's Whisper is transcription only and is
+ * configured separately (GROQ_TRANSCRIBE_MODEL).
  * Providers retire models often: set the *_MODEL variables explicitly in production and run
  * `npm run ai:check` after changing them.
  */
 export const MODEL_DEFAULTS: Record<ProviderId, Record<ModelCapability, string | null>> = {
-  groq: { text: "openai/gpt-oss-120b", vision: null },
-  gemini: { text: "gemini-3.5-flash-lite", vision: "gemini-3.6-flash" },
-  openai_compatible: { text: null, vision: null },
+  groq: { text: "openai/gpt-oss-120b", vision: null, audio: null },
+  gemini: { text: "gemini-3.5-flash-lite", vision: "gemini-3.6-flash", audio: "gemini-3.8-flash" },
+  openai_compatible: { text: null, vision: null, audio: null },
 };
+
+export const TRANSCRIBE_DEFAULT = "whisper-large-v3";
 
 /**
  * Model names that earlier versions of the app stored automatically as defaults. Providers have
@@ -41,6 +47,9 @@ export interface EngineSettings {
   visionOrder: ProviderId[];
   timeoutMs: number;
   visionTimeoutMs: number;
+  audioTimeoutMs: number;
+  /** Groq Whisper model used for plain transcription when no audio chat model answers. */
+  transcribeModel: string;
   maxRetries: number;
   providers: Record<ProviderId, ProviderSettings>;
 }
@@ -98,19 +107,25 @@ export function loadEngineSettings(env: Env = process.env): EngineSettings {
     visionOrder,
     timeoutMs: intInRange(env.AI_TIMEOUT_MS, 20_000, 2_000, 120_000),
     visionTimeoutMs: intInRange(env.AI_VISION_TIMEOUT_MS, 35_000, 2_000, 120_000),
+    audioTimeoutMs: intInRange(env.AI_AUDIO_TIMEOUT_MS, 35_000, 2_000, 120_000),
+    transcribeModel: clean(env.GROQ_TRANSCRIBE_MODEL) ?? TRANSCRIBE_DEFAULT,
     maxRetries: intInRange(env.AI_MAX_RETRIES, 1, 0, 4),
     providers: {
       groq: {
         id: "groq",
         apiKey: clean(env.GROQ_API_KEY),
         baseUrl: clean(env.GROQ_BASE_URL) ?? "https://api.groq.com/openai/v1",
-        models: { text: groqText, vision: clean(env.GROQ_VISION_MODEL) ?? MODEL_DEFAULTS.groq.vision },
+        models: { text: groqText, vision: clean(env.GROQ_VISION_MODEL) ?? MODEL_DEFAULTS.groq.vision, audio: null },
       },
       gemini: {
         id: "gemini",
         apiKey: clean(env.GEMINI_API_KEY),
         baseUrl: clean(env.GEMINI_BASE_URL) ?? "https://generativelanguage.googleapis.com/v1beta",
-        models: { text: geminiText, vision: clean(env.GEMINI_VISION_MODEL) ?? MODEL_DEFAULTS.gemini.vision },
+        models: {
+          text: geminiText,
+          vision: clean(env.GEMINI_VISION_MODEL) ?? MODEL_DEFAULTS.gemini.vision,
+          audio: clean(env.GEMINI_AUDIO_MODEL) ?? MODEL_DEFAULTS.gemini.audio,
+        },
       },
       openai_compatible: {
         id: "openai_compatible",
@@ -119,6 +134,7 @@ export function loadEngineSettings(env: Env = process.env): EngineSettings {
         models: {
           text: clean(env.OPENAI_COMPAT_TEXT_MODEL),
           vision: clean(env.OPENAI_COMPAT_VISION_MODEL),
+          audio: null,
         },
       },
     },
@@ -134,7 +150,7 @@ export function applyOverrides(base: EngineSettings, overrides?: EngineOverrides
     if (text || vision) {
       providers[id] = {
         ...providers[id],
-        models: { text: text ?? providers[id].models.text, vision: vision ?? providers[id].models.vision },
+        models: { ...providers[id].models, text: text ?? providers[id].models.text, vision: vision ?? providers[id].models.vision },
       };
     }
   }
@@ -172,7 +188,9 @@ export function isProviderUsable(p: ProviderSettings): boolean {
 /** Ordered list of (provider, model) pairs able to serve the given capability. */
 export function resolveTargets(settings: EngineSettings, capability: ModelCapability): ModelTarget[] {
   if (!settings.enabled) return [];
-  const order = capability === "vision" ? settings.visionOrder : settings.textOrder;
+  // Only one adapter takes audio today, so a legacy single-provider text order must not hide it.
+  const order =
+    capability === "audio" ? PROVIDER_IDS : capability === "vision" ? settings.visionOrder : settings.textOrder;
   const targets: ModelTarget[] = [];
   for (const id of order) {
     const p = settings.providers[id];
@@ -199,9 +217,11 @@ export function describeSettings(settings: EngineSettings) {
         usable: isProviderUsable(p),
         text_model: p.models.text,
         vision_model: p.models.vision,
+        audio_model: p.models.audio,
       };
     }),
     text_targets: resolveTargets(settings, "text"),
     vision_targets: resolveTargets(settings, "vision"),
+    audio_targets: resolveTargets(settings, "audio"),
   };
 }

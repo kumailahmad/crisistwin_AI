@@ -271,6 +271,34 @@ export function trackRateOk(ip: string): boolean {
   return true;
 }
 
+/**
+ * Voice reports come from phones that often share one public IP (mobile carrier NAT), so guests
+ * get a higher limit than typed reports. A blocked emergency costs more than some spam.
+ */
+export function voiceReportRateOk(key: string | number): boolean {
+  return slidingWindowOk(voiceHits, key, 40, 3600_000);
+}
+
+/** Status polling for one report from one address. */
+export function liveStatusRateOk(key: string): boolean {
+  return slidingWindowOk(liveHits, key, 60, 60_000);
+}
+
+const voiceHits = new Map<string | number, number[]>();
+const liveHits = new Map<string | number, number[]>();
+
+function slidingWindowOk(hits: Map<string | number, number[]>, key: string | number, limit: number, windowMs: number): boolean {
+  const now = Date.now();
+  if (hits.size > 5000) {
+    for (const [k, times] of hits) if (now - times[times.length - 1] > windowMs) hits.delete(k);
+  }
+  const recent = (hits.get(key) ?? []).filter((t) => t > now - windowMs);
+  const ok = recent.length < limit;
+  if (ok) recent.push(now);
+  hits.set(key, recent);
+  return ok;
+}
+
 export function evidenceVerifyRateOk(key: string | number): boolean {
   const cutoff = Date.now() - 15 * 60_000;
   const arr = (evidenceHits.get(key) ?? []).filter((t) => t > cutoff);

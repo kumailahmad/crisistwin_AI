@@ -1,4 +1,5 @@
 "use client";
+import { useT } from "@/lib/i18n/LanguageContext";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, LocateFixed } from "lucide-react";
@@ -23,6 +24,7 @@ export function LocationPicker({
   value: Picked | null;
   onChange: (p: Picked | null) => void;
 }) {
+  const { t } = useT();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -85,7 +87,7 @@ export function LocationPicker({
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="navy" onClick={locate} loading={busy}>
           <LocateFixed className="h-4 w-4" />
-          Use current location
+          {t("Use current location")}
         </Button>
         {value && (
           <Button
@@ -97,7 +99,7 @@ export function LocationPicker({
               setMsg(null);
             }}
           >
-            Clear location
+            {t("Clear location")}
           </Button>
         )}
       </div>
@@ -126,7 +128,7 @@ export function LocationPicker({
         {!value && (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[1000] mx-auto w-fit rounded-xl border border-ct-border bg-[#0B1424]/90 px-3.5 py-1.5 text-xs text-white backdrop-blur">
             <Crosshair className="mr-1.5 inline h-3.5 w-3.5 text-[#21C7D9]" />
-            Tap the map to confirm location
+            {t("Tap the map to confirm location")}
           </div>
         )}
       </div>
@@ -136,10 +138,10 @@ export function LocationPicker({
           {value.source === "gps"
             ? `GPS${value.accuracy ? ` ±${Math.round(value.accuracy)} m` : ""}`
             : value.source === "search"
-              ? "Place search"
+              ? t("Place search")
               : value.source === "manual"
-                ? "Manual district selection"
-                : "Confirmed on map"}
+                ? t("Manual district selection")
+                : t("Confirmed on map")}
         </p>
       )}
     </div>

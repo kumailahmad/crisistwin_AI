@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -111,6 +112,20 @@ private fun CrisisTwinHostScreen(targetUrl: String) {
         pendingGeoCallback = null
     }
 
+    var pendingMicRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        pendingMicRequest?.let { request ->
+            if (granted) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else {
+                request.deny()
+            }
+        }
+        pendingMicRequest = null
+    }
+
     BackHandler(enabled = canGoBack) {
         webViewRef?.goBack()
     }
@@ -209,6 +224,34 @@ private fun CrisisTwinHostScreen(targetUrl: String) {
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                                 return true
+                            }
+
+                            // Voice reports. Only our own site may use the microphone, and nothing else is granted.
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                if (request == null) return
+                                val app = Uri.parse(targetUrl)
+                                val fromApp = request.origin.scheme == app.scheme &&
+                                    request.origin.host.equals(app.host, ignoreCase = true)
+                                val wantsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                                if (!fromApp || !wantsMic) {
+                                    request.deny()
+                                    return
+                                }
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    ctx,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) {
+                                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                                } else {
+                                    pendingMicRequest?.deny()
+                                    pendingMicRequest = request
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+
+                            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                                if (pendingMicRequest == request) pendingMicRequest = null
                             }
 
                             override fun onGeolocationPermissionsShowPrompt(

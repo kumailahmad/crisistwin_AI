@@ -11,11 +11,13 @@ import {
   Skeleton,
   useToast,
 } from "@/components/ui";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { fmtDate, useAsync } from "@/lib/hooks";
 import { notifications } from "@/lib/services";
 
 export default function NotificationsPage() {
+  const { t } = useT();
   const { user } = useAuth();
   const toast = useToast();
   const q = useAsync(
@@ -35,7 +37,7 @@ export default function NotificationsPage() {
   async function markAll() {
     try {
       await notifications.markAllRead();
-      toast("ok", "All notifications marked read");
+      toast("ok", t("All notifications marked read"));
       q.reload();
     } catch (e) {
       toast("err", (e as Error).message);
@@ -49,12 +51,12 @@ export default function NotificationsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader
-        title="Notifications"
-        subtitle="Updates on your submitted crisis reports and published alerts matching your preferences."
+        title={t("Notifications")}
+        subtitle={t("Updates on your submitted crisis reports and published alerts matching your preferences.")}
         actions={
           user && unread > 0 ? (
             <Button variant="outline" size="sm" onClick={markAll}>
-              <CheckCheck className="h-3.5 w-3.5" /> Mark all read ({unread})
+              <CheckCheck className="h-3.5 w-3.5" /> {t("Mark all read (")}{unread})
             </Button>
           ) : undefined
         }
@@ -64,15 +66,15 @@ export default function NotificationsPage() {
         <Card className="p-6">
           <EmptyState
             icon={<Bell className="h-5 w-5" />}
-            title="Account required for personal alert inbox"
-            text="As a guest, you can still read all live emergency warnings on Public Alerts and track submitted reports with your tracking number and PIN."
+            title={t("Account required for personal alert inbox")}
+            text={t("As a guest, you can still read all live emergency warnings on Public Alerts and track submitted reports with your tracking number and PIN.")}
             action={
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <Link href="/alerts" className={buttonClasses({ size: "sm", variant: "navy" })}>
-                  <ShieldAlert className="h-3.5 w-3.5" /> View Public Alerts
+                  <ShieldAlert className="h-3.5 w-3.5" /> {t("View Public Alerts")}
                 </Link>
                 <Link href="/login" className={buttonClasses({ size: "sm", variant: "outline" })}>
-                  <LogIn className="h-3.5 w-3.5" /> Sign In / Create Account
+                  <LogIn className="h-3.5 w-3.5" /> {t("Sign In / Create Account")}
                 </Link>
               </div>
             }
@@ -85,8 +87,8 @@ export default function NotificationsPage() {
           ) : items.length === 0 ? (
             <EmptyState
               icon={<Bell className="h-5 w-5" />}
-              title="No notifications yet"
-              text="When an administrator publishes a district alert or updates one of your crisis reports, it will appear here."
+              title={t("No notifications yet")}
+              text={t("When an administrator publishes a district alert or updates one of your crisis reports, it will appear here.")}
             />
           ) : (
             <ul className="divide-y divide-ct-border/70">
@@ -99,7 +101,7 @@ export default function NotificationsPage() {
                       <span className="tabular-nums">{fmtDate(n.created_at)}</span>
                       {!n.read && (
                         <span className="font-semibold text-cyan-700 dark:text-[#21C7D9]">
-                          · Unread
+                          {t("· Unread")}
                         </span>
                       )}
                     </div>
@@ -110,13 +112,13 @@ export default function NotificationsPage() {
                         href={n.link}
                         className="mt-2 inline-block text-xs font-semibold text-cyan-700 hover:underline dark:text-[#21C7D9]"
                       >
-                        Open related section
+                        {t("Open related section")}
                       </Link>
                     )}
                   </div>
                   {!n.read && (
                     <Button variant="ghost" size="sm" onClick={() => markOne(n.id)}>
-                      Mark read
+                      {t("Mark read")}
                     </Button>
                   )}
                 </li>

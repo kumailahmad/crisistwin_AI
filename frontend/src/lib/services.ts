@@ -51,6 +51,12 @@ import type {
   TrackedIncident,
   User,
   WorkflowStatus,
+  LiveReportStatus,
+  VoiceLanguage,
+  AutoCancel,
+  MissingReportInfo,
+  ReportDoubt,
+  VoiceNoteInfo,
 } from "@/lib/types";
 
 export type BoundaryProps = { district_id: number | null; name: string; source: string; verified: boolean };
@@ -563,6 +569,49 @@ export const incidents = {
     }
     return api<Incident>("/incidents", { method: "POST", body: fd });
   },
+  submitVoice: (v: {
+    audio: Blob;
+    language: VoiceLanguage;
+    seconds: number;
+    location: { latitude: number; longitude: number; accuracy_m: number | null } | null;
+    phone?: string;
+    type?: IncidentType;
+    photos: File[];
+  }): Promise<Incident> => {
+    const fd = new FormData();
+    if (v.type) fd.append("type", v.type);
+    fd.append("voice", v.audio, "report");
+    fd.append("voice_language", v.language);
+    fd.append("voice_seconds", String(Math.round(v.seconds)));
+    if (v.location) {
+      fd.append("latitude", String(v.location.latitude));
+      fd.append("longitude", String(v.location.longitude));
+      if (v.location.accuracy_m !== null) fd.append("accuracy_m", String(v.location.accuracy_m));
+      fd.append("location_source", "gps");
+    }
+    if (v.phone) fd.append("contact_phone", v.phone);
+    v.photos.forEach((p) => fd.append("photos", p, p.name));
+    // Village networks are slow: give the recording time to upload.
+    return api<Incident>("/incidents", { method: "POST", body: fd, timeoutMs: 90_000 });
+  },
+  addInfo: (
+    who: { code: string; verification_code: string },
+    info: { place?: { latitude: number; longitude: number }; phone?: string; photo?: File }
+  ) => {
+    const fd = new FormData();
+    fd.append("code", who.code);
+    fd.append("verification_code", who.verification_code);
+    if (info.place) {
+      fd.append("latitude", String(info.place.latitude));
+      fd.append("longitude", String(info.place.longitude));
+    }
+    if (info.phone) fd.append("contact_phone", info.phone);
+    if (info.photo) fd.append("photo", info.photo, info.photo.name);
+    return api<{ missing: MissingReportInfo[] }>("/incidents/add-info", { method: "POST", body: fd, timeoutMs: 90_000 });
+  },
+  live: (b: { code: string; verification_code: string }) =>
+    api<LiveReportStatus>("/incidents/live", { method: "POST", json: b }),
+  voice: async (id: number): Promise<string> => URL.createObjectURL(await api<Blob>(`/incidents/${id}/voice`)),
   mine: async (): Promise<Incident[]> => api<Incident[]>("/incidents/mine"),
   updateLocation: (id: number, latitude: number, longitude: number, source: "gps" | "map_pin" = "map_pin") =>
     api<{ message: string; district_name: string | null; location_status: string }>(`/incidents/${id}/location`, {
@@ -626,8 +675,8 @@ export interface DepartmentPortalItem {
     type: IncidentType;
     severity: IncidentSeverity;
     description: string;
-    latitude: number;
-    longitude: number;
+    latitude: number | null;
+    longitude: number | null;
     place_text: string | null;
     district_id: number | null;
     district_name: string | null;
@@ -640,6 +689,11 @@ export interface DepartmentPortalItem {
     ai_recommended_severity: IncidentSeverity | null;
     escalated: boolean;
     photo_count: number;
+    voice: VoiceNoteInfo | null;
+    verified: boolean;
+    doubts: ReportDoubt[];
+    auto_cancel: AutoCancel | null;
+    media: { id: number; checked: boolean }[];
     created_at: string;
     history: Incident["history"];
   } | null;
@@ -806,9 +860,19 @@ export const departmentManager = {
 
 export const departmentPortal = {
   listAssignments: (departmentId?: number) =>
-    api<{ department: Department | null; departments: Department[]; items: DepartmentPortalItem[] }>(
+    api<{
+      department: Department | null;
+      departments: Department[];
+      forward_to: { id: number; name: string }[];
+      items: DepartmentPortalItem[];
+      cancelled: NonNullable<DepartmentPortalItem["incident"]>[];
+    }>(
       `/department-portal/assignments${departmentId ? `?department_id=${departmentId}` : ""}`
     ),
+  restore: (incidentId: number) =>
+    api<{ assignment: IncidentAssignment }>(`/department-portal/cancelled/${incidentId}/restore`, { method: "POST" }),
+  forward: (assignmentId: number, b: { department_id: number; note?: string | null }) =>
+    api<{ assignment: IncidentAssignment }>(`/department-portal/assignments/${assignmentId}/forward`, { method: "POST", json: b }),
   respond: (
     assignmentId: number,
     b: {

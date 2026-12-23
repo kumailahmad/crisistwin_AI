@@ -15,6 +15,7 @@ import {
   MapPin,
   Megaphone,
   Menu,
+  Mic,
   Moon,
   Radar,
   Shield,
@@ -39,7 +40,7 @@ import { LanguageToggle, useT } from "@/lib/i18n/LanguageContext";
 const CITIZEN_NAV = [
   { href: "/", label: "Home", mobileLabel: "Home", icon: Home },
   { href: "/alerts", label: "Alerts", mobileLabel: "Alerts", icon: ShieldAlert },
-  { href: "/report", label: "Report", mobileLabel: "Report", icon: Megaphone, hot: true },
+  { href: "/voice", label: "Report", mobileLabel: "Report", icon: Mic, hot: true },
   { href: "/live", label: "Live", mobileLabel: "Live", icon: Radar },
   { href: "/profile", label: "Account", mobileLabel: "Account", icon: UserCircle2 },
 ] as const;
@@ -48,6 +49,7 @@ const DRAWER_LINKS = [
   { href: "/", label: "Home", icon: Home },
   { href: "/live", label: "Live 3D Map & Weather", icon: Radar },
   { href: "/alerts", label: "Latest Public Alerts", icon: ShieldAlert },
+  { href: "/voice", label: "Report by voice", icon: Mic, hot: true },
   { href: "/report", label: "Report Emergency", icon: Megaphone, hot: true },
   { href: "/resources", label: "Emergency Help", icon: Hospital },
   { href: "/assistant", label: "AI Emergency Assistant", icon: Bot },
@@ -176,7 +178,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const locationLabel = activeDistrictName
-    ? activeDistrictName
+    ? t(activeDistrictName)
     : loc.lat !== null
       ? t("GPS Active")
       : t("Balochistan");
@@ -192,7 +194,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       className={cn(
         "min-h-screen flex flex-col overflow-x-clip",
         isFullScreenChat && "h-dvh overflow-hidden",
-        isHome && "lg:h-dvh lg:overflow-hidden",
+        isHome && "h-dvh overflow-hidden",
         isTechnicalDark && "dark ct-command-surface"
       )}
     >
@@ -211,7 +213,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         />
       )}
       <aside
-        aria-label="Quick navigation drawer"
+        aria-label={t("Quick navigation drawer")}
         aria-hidden={!open}
         className={cn(
           "fixed inset-y-0 right-0 z-[2100] flex w-80 max-w-[88vw] flex-col border-l border-ct-border bg-ct-surface shadow-2xl transition-transform duration-200",
@@ -223,14 +225,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setOpen(false)}
-            aria-label="Close menu"
+            aria-label={t("Close menu")}
             className="grid min-h-[44px] min-w-[44px] place-items-center rounded-xl text-ct-muted transition hover:bg-ct-soft hover:text-ct-text"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Drawer navigation">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label={t("Drawer navigation")}>
           {DRAWER_LINKS.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.href);
@@ -261,14 +263,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="flex min-h-[44px] items-center gap-3 rounded-xl border border-[#E9A23B]/50 bg-[#E9A23B]/15 px-3.5 py-2.5 text-sm font-semibold text-amber-900 dark:text-amber-200"
               >
                 <Shield className="h-[18px] w-[18px] shrink-0" />
-                Admin Command Portal
+                {t("Admin Command Portal")}
               </Link>
               <Link
                 href="/department"
                 className="flex min-h-[44px] items-center gap-3 rounded-xl border border-[#21C7D9]/40 bg-[#21C7D9]/10 px-3.5 py-2.5 text-sm font-semibold text-[#0b7280] dark:text-[#21C7D9]"
               >
                 <Building2 className="h-[18px] w-[18px] shrink-0" />
-                Department Portal
+                {t("Department Portal")}
               </Link>
             </div>
           ) : user?.role === "department" ? (
@@ -277,7 +279,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="mt-3 flex min-h-[44px] items-center gap-3 rounded-xl border border-[#21C7D9]/40 bg-[#21C7D9]/10 px-3.5 py-2.5 text-sm font-semibold text-[#0b7280] dark:text-[#21C7D9]"
             >
               <Building2 className="h-[18px] w-[18px] shrink-0" />
-              Department Response Portal
+              {t("Department Response Portal")}
             </Link>
           ) : (
             <Link
@@ -285,7 +287,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="mt-3 flex min-h-[40px] items-center gap-3 rounded-xl px-3.5 py-2 text-xs font-medium text-ct-muted hover:bg-ct-soft hover:text-ct-text"
             >
               <Shield className="h-4 w-4 shrink-0" />
-              Staff / Department Sign-In
+              {t("Staff / Department Sign-In")}
             </Link>
           )}
         </nav>
@@ -334,16 +336,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Top Navigation Bar — Logo on Left, 5 Citizen Items Centered, Controls + Menu on Far Right */}
       {!isFullScreenChat && (
-      <header className="sticky top-0 z-[900] border-b border-ct-border bg-ct-surface/95 backdrop-blur">
+      <header className="sticky top-0 z-[900] border-b border-ct-border bg-ct-surface">
         <div className="mx-auto flex h-14 max-w-[1400px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-8">
           <div className="flex min-w-0 items-center">
             {isAdminZone ? (
               <Link href="/admin" className="truncate font-display text-sm font-bold text-[#EDF5FA]">
-                CRISISTWIN AI · Admin Command Center
+                {t("CRISISTWIN AI · Admin Command Center")}
               </Link>
             ) : isDepartmentZone ? (
               <Link href="/department" className="truncate font-display text-sm font-bold text-[#EDF5FA]">
-                CRISISTWIN AI · Department Portal
+                {t("CRISISTWIN AI · Department Portal")}
               </Link>
             ) : (
               <Logo href="/" compact />
@@ -352,7 +354,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Clean Editorial Desktop Horizontal Navigation */}
           {!isAdminZone && !isDepartmentZone && (
-            <nav className="hidden items-center gap-1 lg:flex" aria-label="Main navigation">
+            <nav className="hidden items-center gap-1 lg:flex" aria-label={t("Main navigation")}>
               {CITIZEN_NAV.map((item) => {
                 const Icon = item.icon;
                 const active = isNavActive(item.href);
@@ -387,7 +389,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     href="/admin"
                     className="inline-flex min-h-[38px] shrink-0 items-center whitespace-nowrap rounded-xl border border-[#E9A23B]/50 bg-[#E9A23B]/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-[#E9A23B]/25"
                   >
-                    Admin Center
+                    {t("Admin Center")}
                   </Link>
                 )}
                 {user?.role === "admin" && isAdminZone && (
@@ -395,14 +397,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     href="/department"
                     className="inline-flex min-h-[38px] shrink-0 items-center whitespace-nowrap rounded-xl border border-[#21C7D9]/40 bg-[#21C7D9]/10 px-3 py-1.5 text-xs font-medium text-[#21C7D9] hover:bg-[#21C7D9]/20"
                   >
-                    Dept Portal
+                    {t("Dept Portal")}
                   </Link>
                 )}
                 <Link
                   href="/"
                   className="inline-flex min-h-[38px] shrink-0 items-center whitespace-nowrap rounded-xl border border-ct-border px-3 py-1.5 text-xs font-medium text-[#EDF5FA] hover:border-[#21C7D9]/60"
                 >
-                  Citizen App
+                  {t("Citizen App")}
                 </Link>
                 <button
                   type="button"
@@ -410,14 +412,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-ct-border px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-[#DC454D]/60 hover:text-red-300"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Sign out
+                  {t("Sign out")}
                 </button>
               </>
             ) : (
               <>
                 <Link
                   href="/profile#location"
-                  title="Current location setting"
+                  title={t("Current location setting")}
                   className="hidden min-h-[38px] max-w-[140px] items-center gap-1.5 rounded-xl border border-ct-border bg-ct-bg px-2.5 py-1 text-xs font-medium text-ct-text transition hover:border-[#21C7D9] sm:inline-flex"
                 >
                   <MapPin className="h-3.5 w-3.5 shrink-0 text-[#0b8a99] dark:text-[#21C7D9]" />
@@ -427,7 +429,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={toggleTheme}
-                  aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                  aria-label={theme === "dark" ? t("Switch to light mode") : t("Switch to dark mode")}
                   className="hidden min-h-[38px] min-w-[38px] place-items-center rounded-xl border border-ct-border bg-ct-surface text-ct-secondary transition hover:border-[#21C7D9] hover:text-ct-text sm:grid"
                 >
                   {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -437,7 +439,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                 <Link
                   href="/notifications"
-                  aria-label="Notifications"
+                  aria-label={t("Notifications")}
                   className="relative grid min-h-[38px] min-w-[38px] place-items-center rounded-xl border border-ct-border bg-ct-surface text-ct-secondary transition hover:border-[#21C7D9] hover:text-ct-text"
                 >
                   <Bell className="h-4 w-4" />
@@ -450,11 +452,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                 <Link
                   href="/profile"
-                  aria-label={user ? "Account" : "Account & Guest Settings"}
+                  aria-label={user ? t("Account") : t("Account & Guest Settings")}
                   className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-ct-border bg-ct-surface px-2.5 text-xs font-semibold text-ct-secondary transition hover:border-[#21C7D9] hover:text-ct-text sm:inline-flex"
                 >
                   <UserCircle2 className="h-4 w-4 shrink-0" />
-                  <span className="hidden xl:inline">{user ? user.full_name || "Account" : "Guest"}</span>
+                  <span className="hidden xl:inline">{user ? user.full_name || t("Account") : t("Guest")}</span>
                 </Link>
 
                 <div className="hidden md:block">
@@ -467,7 +469,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className="hidden min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E9A23B]/50 bg-[#E9A23B]/15 px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-[#E9A23B]/25 dark:text-amber-200 sm:inline-flex"
                   >
                     <Shield className="h-3.5 w-3.5" />
-                    Admin Portal
+                    {t("Admin Portal")}
                   </Link>
                 )}
                 {user?.role === "department" && (
@@ -476,14 +478,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className="hidden min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#21C7D9]/45 bg-[#21C7D9]/15 px-3 py-1 text-xs font-semibold text-[#0b7280] hover:bg-[#21C7D9]/25 dark:text-[#21C7D9] sm:inline-flex"
                   >
                     <Building2 className="h-3.5 w-3.5" />
-                    Dept Portal
+                    {t("Dept Portal")}
                   </Link>
                 )}
 
                 <button
                   type="button"
                   onClick={() => setOpen(true)}
-                  aria-label="Open menu"
+                  aria-label={t("Open menu")}
                   aria-expanded={open}
                   className="grid min-h-[40px] min-w-[40px] shrink-0 place-items-center rounded-xl border border-ct-border bg-ct-surface text-ct-text transition hover:border-[#21C7D9] hover:bg-ct-soft"
                 >
@@ -506,11 +508,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <WifiOff className="h-4 w-4 shrink-0" />
           <span>
             {typeof navigator !== "undefined" && !navigator.onLine
-              ? "You appear to be offline. Drafts are saved locally until connectivity returns."
-              : "The CrisisTwin server is not responding right now. Your internet looks fine; this is a server problem. Drafts are saved locally."}
+              ? t("You appear to be offline. Drafts are saved locally until connectivity returns.")
+              : t("The CrisisTwin server is not responding right now. Your internet looks fine; this is a server problem. Drafts are saved locally.")}
           </span>
           <button onClick={() => window.location.reload()} className="ml-auto text-xs font-semibold underline">
-            Reload
+            {t("Reload")}
           </button>
         </div>
       )}
@@ -520,16 +522,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       ) : (
-        <div className={cn("min-w-0 flex-1 pb-20 lg:pb-8", isHome && "flex flex-col pb-20 lg:min-h-0 lg:pb-3")}>
+        <div className={cn(
+            "min-w-0 flex-1",
+            // Home fills exactly one screen; it scrolls inside only when the screen is very short.
+            isHome ? "flex min-h-0 flex-col overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom,0px))] lg:pb-0" : "pb-20 lg:pb-8"
+          )}>
           <main
             id="main"
             tabIndex={-1}
             className={cn(
-              "mx-auto w-full max-w-[1320px] px-4 py-5 outline-none lg:px-8",
-              isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col lg:py-4"
+              "mx-auto w-full max-w-[1320px] outline-none lg:px-8",
+              isHome ? "flex flex-1 flex-col px-3 py-2.5 sm:px-4 lg:py-5" : "px-4 py-5"
             )}
           >
-            <div className={cn(isHome && "flex-1 lg:flex lg:min-h-0 lg:flex-col")}>
+            <div className={cn(isHome && "flex flex-1 flex-col")}>
               {children}
             </div>
           </main>
@@ -539,8 +545,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Citizen Mobile Bottom Tab Bar — 5 main items only, 64px height */}
       {!isAdminZone && !isDepartmentZone && !isFullScreenChat && (
         <nav
-          aria-label="Mobile navigation"
-          className="no-print pb-safe fixed bottom-0 left-0 right-0 z-[1400] grid h-16 grid-cols-5 border-t border-ct-border bg-ct-surface/95 backdrop-blur-md lg:hidden"
+          aria-label={t("Mobile navigation")}
+          className="no-print pb-safe fixed bottom-0 left-0 right-0 z-[1400] grid h-[calc(4rem+env(safe-area-inset-bottom,0px))] grid-cols-5 border-t border-ct-border bg-ct-surface lg:hidden"
         >
           {CITIZEN_NAV.map((item) => {
             const Icon = item.icon;

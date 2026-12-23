@@ -1,4 +1,5 @@
 "use client";
+import { useT } from "@/lib/i18n/LanguageContext";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Download, Share, Smartphone, WifiOff, X } from "lucide-react";
 import { WebVitalsTracker } from "./WebVitalsTracker";
@@ -31,6 +32,7 @@ const PWACtx = createContext<PWAContextValue>({
 export const usePWA = () => useContext(PWACtx);
 
 export function PWAProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useT();
   const [online, setOnline] = useState(true);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -109,12 +111,12 @@ export function PWAProvider({ children }: { children: React.ReactNode }) {
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div className="flex items-center gap-2 text-white">
                 <Smartphone className="h-5 w-5 text-cyan-300" />
-                <h2 className="text-base font-semibold">Install CrisisTwin App</h2>
+                <h2 className="text-base font-semibold">{t("Install CrisisTwin App")}</h2>
               </div>
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                aria-label="Close"
+                aria-label={t("Close")}
                 className="rounded p-1 text-slate-400 hover:bg-ink-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
@@ -123,20 +125,20 @@ export function PWAProvider({ children }: { children: React.ReactNode }) {
             <div className="mt-4 space-y-3 text-sm text-slate-300">
               {isIos ? (
                 <>
-                  <p>Install CrisisTwin AI on your iPhone or iPad for full-screen emergency access:</p>
+                  <p>{t("Install CrisisTwin AI on your iPhone or iPad for full-screen emergency access:")}</p>
                   <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-slate-400">
-                    <li>Tap the <Share className="mx-0.5 inline h-3.5 w-3.5 text-cyan-300" /> <b>Share</b> button in Safari.</li>
-                    <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
-                    <li>Tap <b>Add</b> in the upper-right corner.</li>
+                    <li>{t("Tap the")} <Share className="mx-0.5 inline h-3.5 w-3.5 text-cyan-300" /> <b>{t("Share")}</b> {t("button in Safari.")}</li>
+                    <li>{t("Scroll down and tap")} <b>{t("Add to Home Screen")}</b>.</li>
+                    <li>{t("Tap")} <b>{t("Add")}</b> {t("in the upper-right corner.")}</li>
                   </ol>
                 </>
               ) : (
                 <>
-                  <p>Install CrisisTwin AI as a standalone Android or desktop app:</p>
+                  <p>{t("Install CrisisTwin AI as a standalone Android or desktop app:")}</p>
                   <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-slate-400">
-                    <li>Open your browser menu (⋮ in Chrome/Edge on Android or the address-bar install icon on desktop).</li>
-                    <li>Select <b>Install app</b> or <b>Add to Home screen</b>.</li>
-                    <li>Confirm to launch CrisisTwin AI with offline safety access.</li>
+                    <li>{t("Open your browser menu (⋮ in Chrome/Edge on Android or the address-bar install icon on desktop).")}</li>
+                    <li>{t("Select")} <b>{t("Install app")}</b> {t("or")} <b>{t("Add to Home screen")}</b>.</li>
+                    <li>{t("Confirm to launch CrisisTwin AI with offline safety access.")}</li>
                   </ol>
                 </>
               )}
@@ -147,7 +149,7 @@ export function PWAProvider({ children }: { children: React.ReactNode }) {
                 onClick={() => setShowGuide(false)}
                 className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-semibold text-ink-950"
               >
-                Done
+                {t("Done")}
               </button>
             </div>
           </div>
@@ -158,29 +160,31 @@ export function PWAProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
+  const { t } = useT();
   const { isStandalone, install } = usePWA();
   if (isStandalone) return null;
   return (
     <button
       type="button"
       onClick={install}
-      aria-label="Install app"
+      aria-label={t("Install app")}
       className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-600/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-800 transition hover:bg-cyan-500/20 dark:border-cyan-400/40 dark:bg-cyan-400/10 dark:text-cyan-200 dark:hover:bg-cyan-400/20"
     >
       <Download className="h-3.5 w-3.5" />
-      <span>{compact ? "Install" : "Install app"}</span>
+      <span>{compact ? t("Install") : t("Install app")}</span>
     </button>
   );
 }
 
 export function NetworkOfflineBanner() {
+  const { t } = useT();
   const { online } = usePWA();
   if (online) return null;
   return (
     <div role="status" className="flex items-center gap-2 border-b border-amber-400/40 bg-amber-500/15 px-4 py-2 text-xs text-amber-100 lg:px-8">
       <WifiOff className="h-4 w-4 shrink-0 text-amber-300" />
       <span>
-        Offline mode active. Cached safety contacts remain available, and crisis reports can be saved locally as unsubmitted drafts.
+        {t("Offline mode active. Cached safety contacts remain available, and crisis reports can be saved locally as unsubmitted drafts.")}
       </span>
     </div>
   );

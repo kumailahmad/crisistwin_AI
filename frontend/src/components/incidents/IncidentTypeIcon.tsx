@@ -1,3 +1,5 @@
+"use client";
+import { useT } from "@/lib/i18n/LanguageContext";
 import {
   Activity,
   Building2,
@@ -46,10 +48,11 @@ export function incidentTypeLabel(type: string): string {
 
 /** Icon followed by the human label, for tables and lists. */
 export function IncidentTypeLabel({ type, className }: { type: string; className?: string }) {
+  const { t } = useT();
   return (
     <span className={cn("inline-flex items-center gap-1.5", className)}>
       <IncidentTypeIcon type={type} className="text-ct-muted" />
-      {incidentTypeLabel(type)}
+      {t(incidentTypeLabel(type))}
     </span>
   );
 }

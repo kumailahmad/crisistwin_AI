@@ -9,7 +9,7 @@ export type ProviderId = "groq" | "gemini" | "openai_compatible";
 
 export const PROVIDER_IDS: readonly ProviderId[] = ["groq", "gemini", "openai_compatible"];
 
-export type ModelCapability = "text" | "vision";
+export type ModelCapability = "text" | "vision" | "audio";
 
 /** Why the call is being made. Used for metrics, logs and per-purpose limits. */
 export type AiPurpose =
@@ -18,6 +18,7 @@ export type AiPurpose =
   | "text_analysis"
   | "incident_classification"
   | "evidence_check"
+  | "voice_analysis"
   | "health_check";
 
 export interface TextPart {
@@ -32,7 +33,16 @@ export interface ImagePart {
   mimeType: "image/jpeg" | "image/png" | "image/webp";
 }
 
-export type ContentPart = TextPart | ImagePart;
+export interface AudioPart {
+  type: "audio";
+  /** Base64 data without the `data:` prefix. */
+  base64: string;
+  mimeType: AudioMimeType;
+}
+
+export type AudioMimeType = "audio/webm" | "audio/ogg" | "audio/mp4" | "audio/mpeg" | "audio/wav";
+
+export type ContentPart = TextPart | ImagePart | AudioPart;
 
 export interface AiMessage {
   role: "user" | "assistant";
@@ -94,6 +104,12 @@ export interface ProviderAdapter {
   readonly id: ProviderId;
   generate(req: GenerateRequest, opts: ProviderCallOptions): Promise<Omit<GenerateResult, "fallbackFrom" | "latencyMs">>;
   stream(req: GenerateRequest, opts: ProviderCallOptions): Promise<Omit<StreamResult, "provider">>;
+}
+
+export function requestHasAudio(req: GenerateRequest): boolean {
+  return req.messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((part) => part.type === "audio")
+  );
 }
 
 export function requestHasImages(req: GenerateRequest): boolean {

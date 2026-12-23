@@ -1,3 +1,5 @@
+import { UR_PAGES } from "./urPages";
+
 /**
  * Urdu UI strings, keyed by the exact English text shown in the app.
  * Anything missing here simply stays in English: we never machine-guess a translation at runtime.
@@ -5,6 +7,7 @@
  * shown exactly as they were written.
  */
 export const UR: Record<string, string> = {
+  ...UR_PAGES,
   // Navigation
   Home: "ہوم",
   Alerts: "الرٹس",
@@ -339,4 +342,8 @@ export const UR: Record<string, string> = {
   "Two fingers move the map. One finger scrolls the page.": "دو انگلیوں سے نقشہ ہلائیں۔ ایک انگلی سے صفحہ اسکرول کریں۔",
   "Live location": "لائیو لوکیشن",
   "Tap to show weather where you are": "اپنی جگہ کا موسم دیکھنے کے لیے ٹیپ کریں",
+  "Press and speak": "دبائیں اور بولیں",
+  "Report by voice": "بول کر رپورٹ کریں",
+  "Report by typing": "لکھ کر رپورٹ کریں",
+  "Urdu, Pashto, Balochi": "اردو، پشتو، بلوچی",
 };

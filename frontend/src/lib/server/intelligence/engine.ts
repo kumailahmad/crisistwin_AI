@@ -12,8 +12,11 @@ import { parseModelJson } from "./json";
 import { aiMetrics, type AiMetrics } from "./metrics";
 import { GeminiAdapter } from "./providers/gemini";
 import { OpenAiCompatibleAdapter } from "./providers/openaiCompatible";
+import { transcribeAudio, type Transcription } from "./transcription";
 import {
+  requestHasAudio,
   requestHasImages,
+  type AudioMimeType,
   type GenerateRequest,
   type GenerateResult,
   type ModelCapability,
@@ -72,7 +75,8 @@ export class IntelligenceEngine {
     private readonly loadSettings: () => EngineSettings = () => loadEngineSettings(),
     private readonly adapterFactory: AdapterFactory = defaultAdapterFactory,
     private readonly metrics: AiMetrics = aiMetrics,
-    providerRequestsPerMinute = Number(process.env.AI_PROVIDER_MAX_RPM || "0")
+    providerRequestsPerMinute = Number(process.env.AI_PROVIDER_MAX_RPM || "0"),
+    private readonly transcribeImpl: typeof transcribeAudio = transcribeAudio
   ) {
     this.limiter = new ProviderRateLimiter(Number.isFinite(providerRequestsPerMinute) ? providerRequestsPerMinute : 0);
   }
@@ -141,23 +145,63 @@ export class IntelligenceEngine {
     throw new AiProvidersFailedError(attempts);
   }
 
+  /** True when plain speech-to-text (Groq Whisper) can be used. */
+  canTranscribe(overrides?: EngineOverrides): boolean {
+    const s = this.settings(overrides);
+    return s.enabled && Boolean(s.providers.groq.apiKey);
+  }
+
+  /** Plain speech-to-text. Whisper does not cover every language: callers decide when to use it. */
+  async transcribe(
+    input: { audio: Buffer; mimeType: AudioMimeType; language: string },
+    opts: CallOptions = {}
+  ): Promise<Transcription> {
+    const settings = this.settings(opts.overrides);
+    if (!this.canTranscribe(opts.overrides)) throw new AiUnavailableError("No transcription service is configured on this server");
+    const target: ModelTarget = { provider: "groq", model: settings.transcribeModel };
+    if (!this.limiter.tryAcquire("groq")) {
+      throw new AiProvidersFailedError([{ ...target, message: "Local provider rate limit reached" }]);
+    }
+    const started = performance.now();
+    const req: GenerateRequest = { purpose: "voice_analysis", messages: [] };
+    try {
+      const out = await this.transcribeImpl({
+        ...input,
+        baseUrl: settings.providers.groq.baseUrl,
+        apiKey: settings.providers.groq.apiKey ?? "",
+        model: settings.transcribeModel,
+        timeoutMs: settings.audioTimeoutMs,
+      });
+      this.metrics.record(this.callRecord(req, target, started, true, null));
+      return out;
+    } catch (err) {
+      const message = errorMessage(err);
+      this.metrics.record(this.callRecord(req, target, started, false, message));
+      throw new AiProvidersFailedError([{ ...target, message }]);
+    }
+  }
+
   private prepare(req: GenerateRequest, opts: CallOptions) {
     const settings = this.settings(opts.overrides);
-    const capability: ModelCapability = requestHasImages(req) ? "vision" : "text";
+    const capability = capabilityOf(req);
     const targets = resolveTargets(settings, capability);
     if (!settings.enabled) throw new AiUnavailableError("AI processing is disabled by an administrator");
     if (!targets.length) {
       throw new AiUnavailableError(
         capability === "vision"
           ? "No vision-capable AI model is configured on this server"
-          : "No AI provider is configured on this server"
+          : capability === "audio"
+            ? "No AI model that understands recordings is configured on this server"
+            : "No AI provider is configured on this server"
       );
     }
     return { settings, targets };
   }
 
   private timeoutFor(settings: EngineSettings, req: GenerateRequest): number {
-    return requestHasImages(req) ? settings.visionTimeoutMs : settings.timeoutMs;
+    const capability = capabilityOf(req);
+    if (capability === "audio") return settings.audioTimeoutMs;
+    return capability === "vision" ? settings.visionTimeoutMs : settings.timeoutMs;
   }
 
   private async runWithFallback(
@@ -213,6 +257,11 @@ export class IntelligenceEngine {
       error,
     };
   }
+}
+
+function capabilityOf(req: GenerateRequest): ModelCapability {
+  if (requestHasAudio(req)) return "audio";
+  return requestHasImages(req) ? "vision" : "text";
 }
 
 async function* prependChunk(first: string, rest: AsyncIterator<string>): AsyncGenerator<string> {

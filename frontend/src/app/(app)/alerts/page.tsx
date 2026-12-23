@@ -98,7 +98,7 @@ export default function CitizenAlertsPage() {
             <option value="">{tr("All Balochistan districts")}</option>
             {(ds.data ?? []).map((d) => (
               <option key={d.id} value={d.id}>
-                {d.name}
+                {tr(d.name)}
               </option>
             ))}
           </Select>
@@ -119,7 +119,7 @@ export default function CitizenAlertsPage() {
       )}
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter alerts">
+      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={tr("Filter alerts")}>
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -184,7 +184,7 @@ export default function CitizenAlertsPage() {
                     <p className="mt-1 text-xs font-medium text-ct-secondary">
                       {tr("Affected district")}:{" "}
                       {a.district_names?.length
-                        ? a.district_names.join(", ")
+                        ? a.district_names.map((n) => tr(n)).join("، ")
                         : tr("Province-wide (Balochistan)")}
                     </p>
                   </div>
